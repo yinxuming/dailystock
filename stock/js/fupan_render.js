@@ -71,6 +71,10 @@ const FupanRenderer = (function () {
     // 大板块兜底名（未匹配到任何子行业关键词的个股归入）
     const SECTOR_DEFAULT = '其他';
 
+    // TODO51：涨跌停池详情弹窗（分时预览/涨停原因），记录当前展示交易日用于按需取详情
+    let ztDetailDate = null;
+    let ztDetailBound = false;
+
     // ===== TODO36：分类粒度可调（粗=原10大板块 / 细=拆分"科技成长""高端制造"） =====
     // 痛点：粗粒度下 PCB（东财行业"元件"）与 AI应用（"软件开发/IT服务"）同归"科技成长"，
     //       涨停池分类栏看不出结构差异；细粒度按产业链拆分，但整体仍保持"适度细"（16类）。
@@ -102,12 +106,12 @@ const FupanRenderer = (function () {
         }
         return fine;
     })();
-    /** 粒度档位（coarse=粗 / fine=细） */
-    const SECTOR_GRANULARITY = ['coarse', 'fine'];
+    /** 粒度档位（TODO51：ths=同花顺概念【首选默认】 / reason=涨停原因 / fine=细行业 / coarse=粗行业） */
+    const SECTOR_GRANULARITY = ['ths', 'reason', 'fine', 'coarse'];
     /** 粒度持久化 key（TODO36：用户选择后记忆，下次进入自动恢复） */
     const SECTOR_GRAN_KEY = 'fupan_zt_sector_gran';
-    /** 默认粒度：细（原粗粒度被反馈"科技成长"等太粗，默认直接给拆分视图） */
-    const DEFAULT_SECTOR_GRAN = 'fine';
+    /** 默认粒度：同花顺概念（TODO51.2.1：放到首选默认位置） */
+    const DEFAULT_SECTOR_GRAN = 'ths';
 
     /**
      * 当前分类粒度（持久化，非法值回落默认）
@@ -236,6 +240,25 @@ const FupanRenderer = (function () {
      */
     function stockSector(s, granularity) {
         return bigSectorOf(s && s.industry, granularity);
+    }
+
+    /**
+     * TODO51.2：按指定粒度取股票所属分类（可能多个：同花顺概念/涨停原因+拆分）
+     * @param {Object} s 池条目
+     * @param {string} granularity ths/reason/fine/coarse
+     * @returns {string[]} 分类名数组（无数据回落行业分类）
+     */
+    function stockCats(s, granularity) {
+        if (!s) return [SECTOR_DEFAULT];
+        if (granularity === 'ths') {
+            const arr = Array.isArray(s.thsConcepts) ? s.thsConcepts.filter(Boolean) : [];
+            if (arr.length) return arr;
+        }
+        if (granularity === 'reason') {
+            const arr = String(s.reasonType || '').split('+').map(x => x.trim()).filter(Boolean);
+            if (arr.length) return arr;
+        }
+        return [stockSector(s, granularity === 'coarse' ? 'coarse' : 'fine')];
     }
 
     /**
@@ -904,6 +927,7 @@ const FupanRenderer = (function () {
      * @param {string} dateStr 当前交易日（取前一日数据对比用）
      */
     async function renderZT(container, day, dateStr) {
+        ztDetailDate = dateStr || day.date || null;  // TODO51：详情弹窗按需取数用
         const stats = day.stats || {};
         const sentiment = day.sentiment || {};
         const metrics = sentiment.metrics || {};
@@ -935,8 +959,10 @@ const FupanRenderer = (function () {
             <div class="fp-board-toolbar fp-gran-toolbar">
                 <span class="fp-gran-label">分类粒度</span>
                 <div class="fp-board-switch">
-                    <button class="sub-tab${gran === 'coarse' ? ' active' : ''}" data-fp-gran="coarse" title="粗粒度：十大板块（科技成长/高端制造等合并展示）">粗</button>
-                    <button class="sub-tab${gran === 'fine' ? ' active' : ''}" data-fp-gran="fine" title="细粒度：科技成长拆分为 半导体与元件/消费电子/软件与AI/通信/传媒游戏，高端制造拆分为 新能源/汽车/机械军工">细</button>
+                    <button class="sub-tab${gran === 'ths' ? ' active' : ''}" data-fp-gran="ths" title="首选默认：同花顺概念（最强风口接口，需实时直连数据；无数据时回落行业分类）">同花顺概念</button>
+                    <button class="sub-tab${gran === 'reason' ? ' active' : ''}" data-fp-gran="reason" title="涨停原因：按 reason_type 的 + 号拆分分类（需实时直连数据；无数据时回落行业分类）">涨停原因</button>
+                    <button class="sub-tab${gran === 'fine' ? ' active' : ''}" data-fp-gran="fine" title="细粒度行业：科技成长拆分为 半导体与元件/消费电子/软件与AI/通信/传媒游戏，高端制造拆分为 新能源/汽车/机械军工">细行业</button>
+                    <button class="sub-tab${gran === 'coarse' ? ' active' : ''}" data-fp-gran="coarse" title="粗粒度行业：十大板块（科技成长/高端制造等合并展示）">粗行业</button>
                 </div>
             </div>
             <div class="fp-zt-split">
@@ -1028,9 +1054,10 @@ const FupanRenderer = (function () {
             if (!stats.has(ind)) stats.set(ind, { zt: 0, dt: 0, zb: 0 });
             return stats.get(ind);
         };
-        (day.ztpool || []).forEach(s => ensure(stockSector(s)).zt++);
-        (day.dtpool || []).forEach(s => ensure(stockSector(s)).dt++);
-        (day.zbpool || []).forEach(s => ensure(stockSector(s)).zb++);
+        const gran = sectorGranularity();
+        (day.ztpool || []).forEach(s => stockCats(s, gran).forEach(c => ensure(c).zt++));
+        (day.dtpool || []).forEach(s => stockCats(s, gran).forEach(c => ensure(c).dt++));
+        (day.zbpool || []).forEach(s => stockCats(s, gran).forEach(c => ensure(c).zb++));
         return stats;
     }
 
@@ -1144,7 +1171,10 @@ const FupanRenderer = (function () {
         const poolNames = { zt: '涨停池', dt: '跌停池', zb: '炸板池' };
         const poolKeys = { zt: 'ztpool', dt: 'dtpool', zb: 'zbpool' };
         let rows = (day[poolKeys[pool]] || []).slice();
-        if (cat !== '__all__') rows = rows.filter(s => stockSector(s) === cat);
+        if (cat !== '__all__') {
+            const gran = sectorGranularity();
+            rows = rows.filter(s => stockCats(s, gran).includes(cat));
+        }
         rows = sortPoolRows(rows, pool);
         const catLabel = cat === '__all__' ? '全部' : cat;
         // 批量工具栏（TODO15.3 + TODO18.1：选中有数据才显示批量加自选/取消选择按钮）
@@ -1157,6 +1187,7 @@ const FupanRenderer = (function () {
         const table = pool === 'zt' ? ztPoolTable(rows) : (pool === 'dt' ? dtPoolTable(rows) : zbPoolTable(rows));
         listEl.innerHTML = `<h4 class="fp-chart-title">${esc(poolNames[pool])}：${esc(catLabel)}（${rows.length}只）</h4>${batchBar}${table}`;
         bindPoolBatch(listEl);
+        if (pool === 'zt') bindPoolDetail(listEl);  // TODO51：分时预览/涨停原因详情（点击+左滑）
 
         // TODO31：列设置（三池表均超7列；按池类型独立持久化；锁定名称列；
         // 复选框列（fp-pool-check-th）不放齿轮；池切换列数变化时apply自动适配）
@@ -1275,6 +1306,117 @@ const FupanRenderer = (function () {
     }
 
     /**
+     * TODO51.2.4：分时预览迷你折线图（time_preview 为当日累计涨幅百分比数组）
+     * @param {Array<number>} points 采样点
+     * @param {number} w 宽
+     * @param {number} h 高
+     * @returns {string} svg HTML（无数据时返回 '--'）
+     */
+    function sparkSvg(points, w = 96, h = 26) {
+        const arr = (Array.isArray(points) ? points : []).map(Number).filter(Number.isFinite);
+        if (arr.length < 2) return '<span class="fp-spark-none">--</span>';
+        const min = Math.min.apply(null, arr);
+        const max = Math.max.apply(null, arr);
+        const span = (max - min) || 1;
+        const stepX = (w - 2) / (arr.length - 1);
+        const pts = arr.map((v, i) => {
+            const x = 1 + i * stepX;
+            const y = h - 2 - ((v - min) / span) * (h - 4);
+            return x.toFixed(1) + ',' + y.toFixed(1);
+        }).join(' ');
+        const zeroY = min < 0 && max > 0 ? (h - 2 - ((0 - min) / span) * (h - 4)).toFixed(1) : null;
+        return `<svg class="fp-spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" preserveAspectRatio="none" aria-hidden="true">`
+            + (zeroY ? `<line x1="0" y1="${zeroY}" x2="${w}" y2="${zeroY}" class="fp-spark-zero"/>` : '')
+            + `<polyline points="${pts}" class="fp-spark-line"/></svg>`;
+    }
+
+    /**
+     * TODO51.2.3：关闭详情弹窗
+     */
+    function closeStockDetailModal() {
+        const el = document.getElementById('fpStockDetailModal');
+        if (el) el.remove();
+    }
+
+    /**
+     * TODO51.2.3/2.4：显示涨停原因 long text / 分时预览大图弹窗
+     * GitHub 缓存模式无 reason_info/time_preview 时按需走代理实时拉取（不落到 GitHub 缓存）
+     * @param {string} code 股票代码
+     * @param {string} name 股票名称
+     * @param {'reason'|'preview'} type 弹窗类型
+     */
+    async function openStockDetailModal(code, name, type) {
+        closeStockDetailModal();
+        const mask = document.createElement('div');
+        mask.id = 'fpStockDetailModal';
+        mask.className = 'fp-modal-mask';
+        mask.innerHTML = '<div class="fp-modal fp-stock-detail"><div class="fp-modal-head">'
+            + '<b>' + esc(name || code) + '（' + esc(code) + '）</b>'
+            + '<button class="btn btn-sm" data-fp-detail-close>关闭</button></div>'
+            + '<div class="fp-modal-body">加载中...</div></div>';
+        document.body.appendChild(mask);
+        mask.addEventListener('click', e => {
+            if (e.target === mask || e.target.closest('[data-fp-detail-close]')) closeStockDetailModal();
+        });
+        const body = mask.querySelector('.fp-modal-body');
+        try {
+            let detail = null;
+            if (typeof FupanData !== 'undefined' && FupanData.getStockDetail) {
+                detail = await FupanData.getStockDetail(ztDetailDate || StockAPI.todayStr(), code);
+            }
+            if (type === 'preview') {
+                body.innerHTML = '<div class="fp-detail-subtitle">当日分时预览（同花顺 time_preview，80 点）</div>'
+                    + '<div class="fp-detail-chart">' + sparkSvg(detail && detail.timePreview, 780, 220) + '</div>'
+                    + (detail && detail.reasonType ? '<div class="fp-detail-subtitle">涨停原因：' + esc(detail.reasonType) + '</div>' : '');
+            } else {
+                body.innerHTML = '<div class="fp-detail-subtitle">涨停原因：'
+                    + esc((detail && detail.reasonType) || '--') + '</div>'
+                    + '<div class="fp-reason-info">' + esc((detail && detail.reasonInfo) || '暂无详细原因（实时直连模式下可获取同花顺 AI 说明）') + '</div>';
+            }
+        } catch (e) {
+            body.innerHTML = '<div class="fp-empty">详情加载失败：' + esc(e.message) + '</div>';
+        }
+    }
+
+    /**
+     * TODO51.2.4：池列表详情交互（点击分时预览/涨停原因；左滑行打开分时预览）
+     * 绑定到列表容器一次，避免每次 renderPoolList 重建 DOM 造成重复监听
+     */
+    function bindPoolDetail(listEl) {
+        if (!listEl || ztDetailBound) return;
+        ztDetailBound = true;
+        let startX = null;
+        let startY = null;
+        listEl.addEventListener('click', e => {
+            const reason = e.target.closest('[data-fp-detail-reason]');
+            if (reason) {
+                openStockDetailModal(reason.dataset.fpDetailReason, reason.dataset.fpDetailName, 'reason');
+                return;
+            }
+            const preview = e.target.closest('[data-fp-detail-preview]');
+            if (preview) {
+                openStockDetailModal(preview.dataset.fpDetailPreview, preview.dataset.fpDetailName, 'preview');
+            }
+        });
+        listEl.addEventListener('touchstart', e => {
+            const t = e.changedTouches && e.changedTouches[0];
+            if (!t) return;
+            startX = t.clientX; startY = t.clientY;
+        }, { passive: true });
+        listEl.addEventListener('touchend', e => {
+            if (startX === null || startY === null) return;
+            const t = e.changedTouches && e.changedTouches[0];
+            const dx = t ? t.clientX - startX : 0;
+            const dy = t ? t.clientY - startY : 0;
+            startX = startY = null;
+            if (dx > -60 || Math.abs(dy) > 40 || dx < -160) return; // 左滑 60~160px
+            const tr = e.target.closest && e.target.closest('tr');
+            const cell = tr && tr.querySelector('[data-fp-detail-preview]');
+            if (cell) openStockDetailModal(cell.dataset.fpDetailPreview, cell.dataset.fpDetailName, 'preview');
+        }, { passive: true });
+    }
+
+    /**
      * 生成涨停池表格HTML（数值格带data-v支持表头排序）
      * @param {Array} pool 涨停池
      * @returns {string} table HTML
@@ -1297,9 +1439,12 @@ const FupanRenderer = (function () {
                 <td data-v="${sealSecs(s.firstSealTime) === Infinity ? '' : sealSecs(s.firstSealTime)}">${esc(s.firstSealTime || '--')}</td>
                 <td data-v="${sealSecs(s.lastSealTime) === Infinity ? '' : sealSecs(s.lastSealTime)}">${esc(s.lastSealTime || '--')}</td>
                 <td data-v="${s.openCount ?? ''}">${s.openCount ?? 0}</td>
+                <td data-v="${s.sealRateYear ?? ''}" title="同花顺近一年涨停封板率">${FupanData.formatRate(s.sealRateYear)}</td>
+                <td class="fp-spark-cell" data-fp-detail-preview="${esc(s.code)}" data-fp-detail-name="${esc(s.name)}" title="点击查看分时预览（也可在行上左滑）">${sparkSvg(s.timePreview)}</td>
                 <td class="fp-lb" data-v="${s.lbCount ?? ''}">${s.lbCount ?? 1}板</td>
                 <td>${esc(s.stats || '--')}</td>
                 <td>${typeBadge(s.limitType)}</td>
+                <td class="fp-reason-cell" data-fp-detail-reason="${esc(s.code)}" data-fp-detail-name="${esc(s.name)}" title="点击显示涨停原因详情">${esc(s.reasonType || '详情')}</td>
                 <td data-v="${s.lhb && s.lhb.onList ? (s.lhb.netBuy || 0) : ''}"
                     title="${s.lhb && s.lhb.onList ? esc(s.lhb.interp || s.lhb.reason || '') : ''}">${lhbCell(s.lhb, s.code)}</td>
                 <td class="fp-industry" title="${esc(s.industry || '')}">${esc(s.industry || '--')}</td>
@@ -1311,7 +1456,10 @@ const FupanRenderer = (function () {
                         ${POOL_CHECK_TH}
                         <th>#</th><th>名称</th><th>代码</th><th>现价</th><th>涨跌幅%</th><th>成交额</th><th>流通市值</th>
                         <th>换手%</th><th>封单额</th><th title="封单额/成交额，越大封板越坚决">封成比</th>
-                        <th>首次封板</th><th>最后封板</th><th>开板</th><th>连板</th><th>几天几板</th><th>板型</th>
+                        <th>首次封板</th><th>最后封板</th><th>开板</th>
+                        <th title="同花顺接口 9003：近一年涨停封板率">封板率</th><th title="同花顺接口 9004：点击/左滑显示分时预览">分时预览</th>
+                        <th>连板</th><th>几天几板</th><th>板型</th>
+                        <th title="同花顺 reason_type，点击查看 reason_info 详情">涨停原因</th>
                         <th title="龙虎榜净买额（亿元），hover显示席位解读">龙虎榜</th><th>行业</th>
                     </tr></thead>
                     <tbody>${rows}</tbody>
@@ -3059,7 +3207,7 @@ const FupanRenderer = (function () {
                         : `<div class="fp-empty">${kw ? '今日龙虎榜营业部无匹配，可切"全部缓存"继续搜' : '当日无龙虎榜上榜营业部'}</div>`}</div>`;
                 }
                 if (!depts || !depts.length) {
-                    return `<div class="fp-empty">本地无 departments.json 缓存，请等待 CI 每月定时采集推送（或首次采集需要 GitHub Actions 手动 dispatch）</div>`;
+                    return `<div class="fp-empty">本地无 departments.json 缓存，请到 设置 → 数据缓存 点击「刷新营业部缓存」手动触发采集（TODO50：每周定时已停用）</div>`;
                 }
                 const filtered = kw
                     ? depts.filter(s => (s.name || '').includes(kw))

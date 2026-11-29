@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>股票严重异动监控系统</title>
-    <link rel="stylesheet" href="css/style.css?v=30">
+    <link rel="stylesheet" href="css/style.css?v=31">
     <link rel="stylesheet" href="call_auction/ca.css?v=2">
 </head>
 <body>
@@ -115,8 +115,16 @@
                     <div class="header-actions">
                         <span id="fpMeta" class="data-date"></span>
                         <select id="fpDatePicker" class="date-picker" title="选择交易日"></select>
+                        <!-- TODO51：数据源选择（GitHub 静态缓存 / 同花顺实时直连），切换后记住 -->
+                        <label class="fp-source-label" title="GitHub缓存=静态JSON；实时直连=盘中通过代理直连同花顺接口（不依赖GitHub Actions额度）">数据源
+                            <select id="fpDataSource" class="date-picker">
+                                <option value="github">GitHub缓存</option>
+                                <option value="realtime">实时直连</option>
+                            </select>
+                        </label>
+                        <button id="btnFpLiveCollect" class="btn" title="实时采集当前交易日数据，并生成同步Issue（协作者加标签后自动回写GitHub缓存）">实时采集</button>
                         <button id="btnFpRefresh" class="btn btn-primary" title="强制刷新当前交易日数据">刷新</button>
-                        <button id="btnFpCollect" class="btn btn-accent" title="收盘后当日数据不完整时，手动触发私有仓库采集工作流">手动采集</button>
+                        <button id="btnFpCollect" class="btn btn-accent" title="触发GitHub私有仓库定时任务采集（非实时直连；消耗Actions额度）">触发GitHub采集</button>
                     </div>
                 </header>
 
@@ -159,6 +167,10 @@
                         <span id="caGroupTabs" class="ca-tabs"></span>
                         <!-- TODO38.3：同步自选到定时任务预设（生成带 sync-ca-watchlist 标签的 Issue，协作者审批触发） -->
                         <button id="btnCaSyncWl" class="btn" title="将自选股票同步到定时任务预设（生成 Issue 到仓库审批）">同步自选</button>
+                        <!-- TODO50：手动触发入口。定时任务受 Actions 排队延迟（7~9 小时）必然错过 09:15-09:26 采样窗口，
+                             两个定时均已停用，当日竞价数据只能由「采集竞价」按钮采集 -->
+                        <button id="btnCaCollect" class="btn btn-accent" title="手动触发今日竞价采集（唯一入口，当日不点则当日无竞价数据）。任务超时上限 10 分钟：09:20 前点击会被拦截并提示，请在 09:20~09:26 触发；过了 9:26 当天内仍可补采最终撮合数据，隔日不可补">采集竞价</button>
+                        <button id="btnCaClose" class="btn" title="收盘后为今日竞价数据补采收盘价（评分方案回溯用）">补采收盘</button>
                         <button id="btnCaRefresh" class="btn btn-primary" title="清除当日竞价缓存并重新采集">刷新</button>
                     </div>
                 </header>
@@ -318,6 +330,11 @@
                             <label for="settingRequestInterval">请求间隔（毫秒，建议300-1000）</label>
                             <input type="number" id="settingRequestInterval" min="0" max="5000" value="500">
                         </div>
+                        <!-- TODO51：实时直连模式下的复盘刷新间隔（仅盘中、当日数据生效） -->
+                        <div class="settings-group">
+                            <label for="settingFpRealtimeInterval">复盘实时直连刷新间隔（分钟，1~30；仅交易日盘中当日数据）</label>
+                            <input type="number" id="settingFpRealtimeInterval" min="1" max="30" value="3">
+                        </div>
                     </div>
                     <!-- tab2：数据缓存 -->
                     <div class="settings-content-static settings-tab-panel" data-settings-panel="cache">
@@ -332,6 +349,14 @@
                         <div class="settings-group">
                             <span id="cacheStats" class="settings-hint">当前K线缓存：0 只，占用约 0 KB</span>
                             <button id="btnClearKlineCache" class="btn btn-secondary btn-sm" style="margin-left:8px;">清理缓存</button>
+                        </div>
+                        <!-- TODO50：营业部统计缓存原每周一自动刷新，为节省 Actions 免费额度改为手动触发 -->
+                        <div class="settings-group">
+                            <span class="settings-hint">龙虎榜营业部统计缓存（近3月，变化慢）：已改为手动刷新，评分页营业部缓存数据陈旧时点击</span>
+                            <button class="btn btn-secondary btn-sm" style="margin-left:8px;"
+                                    data-gh-dispatch="dept-cache.yml"
+                                    data-gh-tip="手动触发营业部统计缓存刷新？\n\n将调用私有仓库 Actions（约 2-3 分钟用量），完成后自动推送到公开仓库。"
+                                    data-gh-ok="已触发营业部缓存刷新工作流。\n约 3-5 分钟完成后，刷新页面即可在复盘页「营业部缓存」查看。">刷新营业部缓存</button>
                         </div>
                     </div>
                     <!-- tab3：网络代理 -->
@@ -373,16 +398,18 @@
     <script src="js/renderer.js?v=33"></script>
     <script src="js/wl_group.js?v=3"></script>
     <script src="js/watchlist.js?v=7"></script>
-    <script src="js/fupan_data.js?v=1"></script>
+    <script src="js/fupan_realtime.js?v=1"></script>
+    <script src="js/fupan_data.js?v=2"></script>
     <script src="js/fupan_scoring.js?v=4"></script>
     <script src="js/fupan_charts.js?v=3"></script>
-    <script src="js/fupan_render.js?v=14"></script>
-    <script src="js/fupan.js?v=4"></script>
+    <script src="js/fupan_render.js?v=16"></script>
+    <script src="js/gh_dispatch.js?v=1"></script>
+    <script src="js/fupan.js?v=6"></script>
     <script src="call_auction/ca_data.js?v=2"></script>
     <script src="call_auction/ca_rating.js?v=2"></script>
     <script src="call_auction/ca_scheme.js?v=1"></script>
     <script src="call_auction/ca_render.js?v=2"></script>
-    <script src="call_auction/ca.js?v=2"></script>
+    <script src="call_auction/ca.js?v=3"></script>
     <script src="js/main.js?v=29"></script>
 </body>
 </html>

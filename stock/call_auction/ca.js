@@ -59,6 +59,8 @@ const CA = (function () {
             btnRetry: document.getElementById('btnCaRetry'),
             datePicker: document.getElementById('caDatePicker'),
             btnSyncWl: document.getElementById('btnCaSyncWl'),
+            btnCollect: document.getElementById('btnCaCollect'),   // TODO50：手动触发竞价采集
+            btnClose: document.getElementById('btnCaClose'),       // TODO50：手动触发收盘补采
             scheme: document.getElementById('caScheme'),
             schemeToggle: document.getElementById('caSchemeToggle'),
             schemeBody: document.getElementById('caSchemeBody')
@@ -446,6 +448,75 @@ const CA = (function () {
         CARender.showTip(r, e.clientX, e.clientY);
     }
 
+    /**
+     * 今日日期 YYYYMMDD（浏览器本地时间，页面按钮传给工作流的 target 入参）
+     */
+    function todayCompact() {
+        const now = new Date();
+        return '' + now.getFullYear()
+            + String(now.getMonth() + 1).padStart(2, '0')
+            + String(now.getDate()).padStart(2, '0');
+    }
+
+    /**
+     * TODO50：手动触发今日竞价采集（私有仓库 call-auction-data.yml，mode=auction）
+     * 背景：09:05 定时任务受 Actions 排队延迟影响，实际在 13:46~18:13 才执行，错过 09:15-09:26
+     * 采样窗口，竞价期间序列从未采到（TODO50：定时已停用）；手动 dispatch 通常 1 分钟内启动，
+     * 在窗口内触发即可采到。当日不点则当日无竞价数据；09:20 前点击会被硬拦截并提示。
+     * 必须显式传 target=今日：不传时脚本在 09:25 前会把目标日解析成上一交易日（已存在→跳过）。
+     */
+    async function triggerAuctionCollect() {
+        const now = new Date();
+        const dow = now.getDay();
+        if (dow === 0 || dow === 6) {
+            alert('今日为周末，非交易日，无需采集');
+            return;
+        }
+        const hhmm = now.getHours() * 60 + now.getMinutes();
+        // TODO50：定时已全部停用，当日竞价数据只能由此按钮采集——过了窗口也不再拦截，
+        // 当天内触发仍可拿到最终撮合数据（隔日无法补采，腾讯分时接口只返回当天）
+        // 任务上限 10 分钟：09:20 前触发会在采样完成（09:26）前被超时中断，直接拦截，不让用户白跑
+        if (hhmm < 9 * 60 + 20) {
+            alert('现在不能采集竞价：任务超时上限 10 分钟，过早触发会在 09:26 采样完成前被中断。\n\n' +
+                '请在 09:20~09:26 之间点击「采集竞价」。');
+            return;
+        }
+        const tip = hhmm < 9 * 60 + 26
+            ? '已进入竞价时段，采样至 09:26 后落盘/推送；任务上限 10 分钟，请勿重复点击。'
+            : '已过 09:26 竞价窗口：此时只能采到最终撮合数据（无竞价期间序列与 9:25 未匹配残量）。\n' +
+              '请在当日内触发，隔日无法补采（此时触发通常 3~5 分钟，在 10 分钟上限内）。';
+        if (!confirm('手动触发今日竞价采集？\n\n' + tip)) return;
+        const res = await GhDispatch.trigger('call-auction-data.yml',
+            { target: todayCompact(), mode: 'auction' });
+        if (res.ok) {
+            alert('已触发竞价采集工作流。\n采样在 09:26 结束，之后请点击本页「刷新」查看。');
+            return;
+        }
+        GhDispatch.notifyError(res, '可到私有仓库 GitHub Actions 页面手动运行 call-auction-data 工作流。');
+    }
+
+    /**
+     * TODO50：手动触发收盘补采（私有仓库 call-auction-data.yml，mode=close）
+     * 原 15:05 定时的本意，但定时触发时 mode 入参为空、实际从未执行过 close 补采，故改为手动：
+     * 为当日竞价文件补写 close 字段（收盘价/最高/最低），供评分方案回溯「竞价买入→次日收盘」收益。
+     * 不传 target：今天已有竞价文件取今天，否则回退到最近有文件的交易日（周末补上周五）。
+     */
+    async function triggerCloseCollect() {
+        const now = new Date();
+        if (now.getHours() < 15) {
+            alert('当前未到 15:00 收盘，收盘价尚未确定，请收盘后再补采。');
+            return;
+        }
+        if (!confirm('为今日竞价数据补采收盘价？\n\n用于评分方案回溯「竞价买入→次日收盘」收益；' +
+                '需今日已点过「采集竞价」生成当日竞价文件。')) return;
+        const res = await GhDispatch.trigger('call-auction-data.yml', { mode: 'close' });
+        if (res.ok) {
+            alert('已触发收盘补采工作流。\n约 2-3 分钟完成后请点击本页「刷新」查看。');
+            return;
+        }
+        GhDispatch.notifyError(res, '可到私有仓库 GitHub Actions 页面手动运行 call-auction-data 工作流。');
+    }
+
     function init() {
         if (initialized) return;
         cacheEls();
@@ -474,6 +545,9 @@ const CA = (function () {
         if (els.btnSyncWl) {
             els.btnSyncWl.addEventListener('click', openSyncWatchlistIssue);
         }
+        // TODO50：手动触发入口（采集竞价 / 补采收盘），PAT 与触发见 GhDispatch（js/gh_dispatch.js）
+        if (els.btnCollect) els.btnCollect.addEventListener('click', triggerAuctionCollect);
+        if (els.btnClose) els.btnClose.addEventListener('click', triggerCloseCollect);
         // TODO39.2：评分方案区（tab 切换重算评分、折叠展开）
         if (els.schemeBody) els.schemeBody.addEventListener('click', onSchemeClick);
         if (els.schemeToggle) els.schemeToggle.addEventListener('click', onSchemeToggle);

@@ -3711,3 +3711,120 @@ tr.fp-cat-selected td.fp-cat-name {
         line-height: 1.7;
     }
 }
+
+/* ===== TODO51：复盘实时直连 / 分时预览 / 涨停原因弹窗 ===== */
+.fp-source-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: #64748b;
+}
+
+.fp-spark-cell {
+    cursor: pointer;
+    min-width: 96px;
+}
+
+.fp-spark {
+    display: block;
+    width: 96px;
+    height: 26px;
+    overflow: visible;
+}
+
+.fp-spark-line {
+    fill: none;
+    stroke: #ef4444;
+    stroke-width: 1.4;
+    vector-effect: non-scaling-stroke;
+}
+
+.fp-spark-zero {
+    stroke: #94a3b8;
+    stroke-width: 0.6;
+    stroke-dasharray: 3 2;
+    vector-effect: non-scaling-stroke;
+}
+
+.fp-spark-none {
+    color: #94a3b8;
+}
+
+.fp-reason-cell {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    color: #2563eb;
+}
+
+.fp-modal-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+
+.fp-modal {
+    background: #fff;
+    border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(15, 23, 42, 0.3);
+    max-height: 86vh;
+    width: min(860px, 96vw);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.fp-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 15px;
+}
+
+.fp-modal-body {
+    padding: 14px 16px 20px;
+    overflow: auto;
+}
+
+.fp-detail-subtitle {
+    font-size: 13px;
+    color: #475569;
+    margin: 8px 0 10px;
+}
+
+.fp-detail-chart {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 6px;
+}
+
+.fp-detail-chart .fp-spark {
+    width: 100%;
+    height: 220px;
+}
+
+.fp-reason-info {
+    white-space: pre-wrap;
+    line-height: 1.75;
+    font-size: 13px;
+    color: #334155;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px;
+    max-height: 52vh;
+    overflow: auto;
+}

@@ -23,11 +23,9 @@ const Fupan = (function () {
     // 子tab记忆持久化key
     const ACTIVE_SUB_KEY = 'fupan_active_sub';
 
-    // 手动采集：私有仓库的 fupan 采集工作流（静态页无法无凭据触发，需 fine-grained PAT）
-    const COLLECT_REPO = 'yinxuming/dailystock_full';       // 私有仓库（采集逻辑所在）
+    // 手动采集：私有仓库的 fupan 采集工作流（PAT 获取/失效处理统一在 GhDispatch，见 gh_dispatch.js）
+    // TODO50：20:20 补采定时已停用，首采被守卫跳过/失败/当日数据不完整时由此按钮手动触发
     const COLLECT_WORKFLOW = 'fupan-data.yml';              // 采集工作流文件名
-    const COLLECT_REF = 'main';                             // dispatch 分支
-    const COLLECT_TOKEN_KEY = 'fupan_collect_token';        // localStorage 存储的触发Token
 
     // 运行状态
     let initialized = false;      // 事件是否已绑定
@@ -39,6 +37,10 @@ const Fupan = (function () {
 
     // DOM引用（init时缓存）
     let datePicker, loadingEl, loadingText, errorEl, errorText;
+
+    // TODO51：实时直连自动刷新（仅实时模式 + 交易日盘中 + 当日数据 + 复盘页激活）
+    let liveTimer = null;
+    let lastLiveAt = 0;
 
     // ===== 状态提示 =====
 
@@ -141,9 +143,19 @@ const Fupan = (function () {
      * @param {string} [preferred] 优先选中的日期（URL date参数预置 > 默认最新）
      */
     async function initDatePicker(preferred) {
-        const dates = await FupanData.getAvailableDates();
+        let dates = [];
+        try {
+            dates = await FupanData.getAvailableDates();
+        } catch (e) {
+            console.warn('summary 不可用:', e.message);
+        }
+        // TODO51：GitHub 缓存完全缺失时，实时模式用今日兜底，允许点「实时采集」生成缓存
+        if (FupanData.isRealtimeMode() && !dates.includes(StockAPI.todayStr())) {
+            dates.push(StockAPI.todayStr());
+            dates.sort();
+        }
         if (!dates.length) {
-            showError('暂无复盘数据：请等待私有仓库 fupan-data 工作流完成首次采集');
+            showError('暂无复盘数据：请等待私有仓库 fupan-data 工作流完成首次采集，或切换数据源为实时直连');
             return null;
         }
         // 倒序填充（最新在前）
@@ -232,8 +244,7 @@ const Fupan = (function () {
     /**
      * 手动触发私有仓库复盘采集工作流
      * 主流程：交易日+收盘判断 → 当日数据完整性判断 → PAT校验 → workflow_dispatch
-     * 静态页无法无凭据触发私有仓库 Actions，需用户首次提供一次 fine-grained PAT
-     * （仅授权私有仓库 Actions 写权限），localStorage 持久化，失效自动清除重填。
+     * PAT 获取/持久化/失效清除统一由 GhDispatch 处理（与竞价、营业部缓存等手动按钮共用）。
      */
     async function handleManualCollect() {
         const now = new Date();
@@ -259,54 +270,85 @@ const Fupan = (function () {
             alert('今日（' + today + '）复盘数据已完整，无需重复采集。\n（定时工作流已自动跳过完整历史）');
             return;
         }
-        // PAT 获取/持久化
-        let token = '';
-        try { token = localStorage.getItem(COLLECT_TOKEN_KEY) || ''; } catch (e) { token = ''; }
-        if (!token) {
-            const input = window.prompt(
-                '未配置手动触发 Token。\n\n' +
-                '静态页需凭 GitHub fine-grained PAT 才能调用私有仓库工作流。\n' +
-                '请在 GitHub → Settings → Developer settings → Fine-grained tokens 创建：\n' +
-                '· 仅授权仓库 ' + COLLECT_REPO + '\n' +
-                '· 权限勾选 Actions: Read and write\n\n' +
-                '将该 Token 粘贴到此（仅存本机浏览器 localStorage）：');
-            if (!input) return;
-            token = String(input).trim();
-            try { localStorage.setItem(COLLECT_TOKEN_KEY, token); } catch (e) { /* 忽略 */ }
+        // 触发 workflow_dispatch（PAT 获取/失效处理见 GhDispatch）
+        const res = await GhDispatch.trigger(COLLECT_WORKFLOW);
+        if (res.ok) {
+            alert('已触发采集工作流。\n约 5-10 分钟采集完成后，本页将自动刷新以显示今日复盘数据。');
+            // 立即重拉summary/日期下拉（届时新交易日才能选中）
+            hardRefresh();
+            return;
         }
-        // 触发 workflow_dispatch
+        GhDispatch.notifyError(res, '可到私有仓库 GitHub Actions 页面手动运行 fupan-data 工作流。');
+    }
+
+    // ===== TODO51：实时直连 / 缓存回写 =====
+
+    /**
+     * 盘中自动刷新：按间隔调用实时取数（内部节流），数据变化时重渲染当前子tab。
+     * 仅在实时模式 + 交易日盘中 + 当前展示日=今天 + 复盘页激活时执行，
+     * 历史日/评分预测（依赖收盘数据）不在此刷新。
+     */
+    async function autoRefreshLive() {
+        if (!FupanData.isRealtimeMode() || !currentDate || currentDate !== StockAPI.todayStr()) return;
+        const page = document.getElementById('page-fupan');
+        if (!page || !page.classList.contains('active')) return;
+        if (typeof FupanRealtime === 'undefined' || !FupanRealtime.isTradingWindow()) return;
+        if (loading) return;
         try {
-            const resp = await fetch(
-                'https://api.github.com/repos/' + COLLECT_REPO +
-                '/actions/workflows/' + COLLECT_WORKFLOW + '/dispatches', {
-                    method: 'POST',
-                    headers: {
-                        'Accept': 'application/vnd.github+json',
-                        'Authorization': 'Bearer ' + token,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ ref: COLLECT_REF })
-                });
-            if (resp.ok) {
-                alert('已触发采集工作流。\n约 5-10 分钟采集完成后，本页将自动刷新以显示今日复盘数据。');
-                // 立即重拉summary/日期下拉（届时新交易日才能选中）
-                hardRefresh();
-                return;
-            }
-            const text = await resp.text();
-            if (resp.status === 401 || resp.status === 403 || resp.status === 404) {
-                try { localStorage.removeItem(COLLECT_TOKEN_KEY); } catch (e) { /* 忽略 */ }
-                alert('Token 无效或无权限（HTTP ' + resp.status + '）：' + text +
-                    '\n已清除，请重新填写正确的 PAT。');
-            } else {
-                alert('触发失败（HTTP ' + resp.status + '）：' + text);
-            }
+            const day = await FupanData.collectRealtime(currentDate, false);
+            if (!day || day.realtimeAt === lastLiveAt) return;  // 间隔内无新数据，不重渲染
+            lastLiveAt = day.realtimeAt;
+            renderSub(currentSub, day);
+            updateMeta(day);
         } catch (e) {
-            alert('触发失败：' + e.message + '\n可到私有仓库 GitHub Actions 页面手动运行 fupan-data 工作流。');
+            console.warn('实时自动刷新失败:', e.message);
         }
     }
 
-    // ===== 事件绑定与入口 =====
+    /** 启动/停止实时自动刷新定时器（30s 轮询，由 FupanData 内部按用户间隔节流） */
+    function syncLiveTimer() {
+        if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+        if (FupanData.isRealtimeMode()) {
+            liveTimer = setInterval(autoRefreshLive, 30000);
+        }
+    }
+
+    /**
+     * 实时采集当前交易日数据并生成同步 Issue，协作者加标签后自动回写公开仓库缓存。
+     * 适用于 GitHub 额度耗尽导致缓存缺失/过时的场景；无需 Actions 额度取数。
+     */
+    async function handleLiveCollect() {
+        const date = datePicker.value || currentDate || StockAPI.todayStr();
+        const btn = document.getElementById('btnFpLiveCollect');
+        if (btn) { btn.disabled = true; btn.textContent = '采集中...'; }
+        hideError();
+        try {
+            const day = await FupanData.collectRealtime(date, true);
+            if (!day || !Array.isArray(day.ztpool) || !day.ztpool.length) {
+                alert('实时接口未取到当日涨停数据，可能非交易日或该日期无数据，未生成同步请求。');
+                return;
+            }
+            // reason_info 为 AI 长文本，不进入 GitHub 缓存（TODO51.2.3）
+            const payload = FupanRealtime.stripVolatile(day);
+            const body = '## 复盘缓存实时采集同步请求（TODO51）\n\n'
+                + '由复盘页「实时采集」按钮直连同花顺接口生成，请协作者添加 `sync-fupan-cache` 标签自动回写公开仓库缓存。\n\n'
+                + '```json\n' + JSON.stringify(payload) + '\n```\n';
+            const url = 'https://github.com/yinxuming/dailystock/issues/new?'
+                + 'title=' + encodeURIComponent('[复盘缓存同步] ' + day.date)
+                + '&body=' + encodeURIComponent(body)
+                + '&labels=' + encodeURIComponent('sync-fupan-cache');
+            window.open(url, '_blank');
+            alert('已实时采集 ' + day.date + ' 并缓存在本机。\n'
+                + '已打开 GitHub Issue 页面：提交后由协作者添加 sync-fupan-cache 标签，'
+                + '工作流将自动回写公开仓库缓存。');
+            await loadDate(date, false);
+        } catch (e) {
+            console.error('实时采集失败:', e);
+            showError('实时采集失败: ' + e.message + '（请检查代理配置）');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '实时采集'; }
+        }
+    }
 
     /**
      * 绑定页面事件（幂等，仅首次执行）
@@ -343,6 +385,19 @@ const Fupan = (function () {
             handleManualCollect();
         });
 
+        // TODO51：数据源切换（记住选择）；实时采集 + 回写缓存 Issue
+        const ds = document.getElementById('fpDataSource');
+        if (ds) {
+            ds.value = FupanData.getDataSource();
+            ds.addEventListener('change', () => {
+                FupanData.setDataSource(ds.value);
+                syncLiveTimer();
+                hardRefresh();
+            });
+        }
+        const liveBtn = document.getElementById('btnFpLiveCollect');
+        if (liveBtn) liveBtn.addEventListener('click', handleLiveCollect);
+
         // 重试按钮
         document.getElementById('btnFpRetry').addEventListener('click', () => {
             hideError();
@@ -357,6 +412,7 @@ const Fupan = (function () {
      */
     function onTabActivated() {
         bindEvents();
+        syncLiveTimer();
         if (loaded) return;
         loaded = true;
 

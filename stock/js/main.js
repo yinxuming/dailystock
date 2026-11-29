@@ -346,6 +346,9 @@ const App = (function () {
         document.getElementById('settingAutoRefresh').value = config.autoRefresh;
         document.getElementById('settingRealtimeCalc').checked = !!config.realtimeCalc;
         document.getElementById('settingRequestInterval').value = StockAPI.getRequestInterval();
+        if (typeof FupanData !== 'undefined' && FupanData.getRealtimeInterval) {
+            document.getElementById('settingFpRealtimeInterval').value = FupanData.getRealtimeInterval();
+        }
 
         // 代理配置
         const proxyConfig = StockAPI.getProxyConfig();
@@ -373,6 +376,11 @@ const App = (function () {
         // 请求间隔
         const intervalVal = parseInt(document.getElementById('settingRequestInterval').value) || 500;
         StockAPI.setRequestInterval(intervalVal);
+
+        // TODO51：复盘实时直连刷新间隔（分钟）
+        if (typeof FupanData !== 'undefined' && FupanData.setRealtimeInterval) {
+            FupanData.setRealtimeInterval(parseInt(document.getElementById('settingFpRealtimeInterval').value, 10));
+        }
 
         // 校验范围
         config.topN = Math.max(10, Math.min(200, config.topN));
