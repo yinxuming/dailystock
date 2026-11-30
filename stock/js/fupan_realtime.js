@@ -11,7 +11,8 @@
  *   - /dataapi/limit_up/block_top        最强风口：同花顺概念 + reason_info（详细原因长文本）
  *
  * 设计：
- * 1. 一次刷新固定 4 个请求（3 池 + 最强风口），池接口用大 limit 尽量避免翻页；
+ * 1. 一次刷新固定 4 个同花顺请求（3 池 + 最强风口），当日再并发 2 个大盘快照请求
+ *    （东财指数 JSON + 乐咕涨跌家数 HTML），池接口用大 limit 尽量避免翻页；
  * 2. reason_info 仅内存/本机缓存，不写入回写 GitHub 的 payload（体积过大）；
  * 3. 同一股票详情（分时预览/原因）按需拉取并缓存，避免每次渲染重复请求；
  * 4. 所有映射为纯函数，test_case/test_fupan_realtime.js 可在 Node 下直接验证。
@@ -19,6 +20,15 @@
 const FupanRealtime = (function () {
 
     const THS_BASE = 'https://data.10jqka.com.cn/dataapi/limit_up';
+    // 大盘实时快照：指数走东财 ulist.np（与 Python 采集器同口径）；
+    // 涨跌家数走乐咕市场活跃度页（akshare stock_market_activity_legu 同源，实时刷新）。
+    const EM_INDEX_BASE = 'https://push2.eastmoney.com/api/qt/ulist.np/get';
+    const LEGU_ACTIVITY_URL = 'https://legulegu.com/stockdata/market-activity';
+    const INDEX_NAMES = {
+        '000001': '上证指数', '399001': '深证成指', '399006': '创业板指',
+        '000688': '科创50', '899050': '北证50', '000985': '中证全A'
+    };
+    const INDEX_SECIDS = ['1.000001', '0.399001', '0.399006', '1.000688', '0.899050', '1.000985'];
     const POOL_PATHS = {
         zt: 'limit_up_pool',
         dt: 'lower_limit_pool',
@@ -89,6 +99,84 @@ const FupanRealtime = (function () {
     /** 最强风口 URL（一次拿全部概念板块 + 成分股 reason_info） */
     function blockTopUrl(date) {
         return THS_BASE + '/block_top?filter=' + encodeURIComponent(FILTER) + '&date=' + date + '&_=' + Date.now();
+    }
+
+    /** 大盘指数实时 URL（东财 ulist.np，字段口径与 fupan/collectors.py 一致） */
+    function indexSpotUrl() {
+        return EM_INDEX_BASE
+            + '?fltt=2&invt=2&fields=f2,f3,f4,f6,f12,f14'
+            + '&secids=' + INDEX_SECIDS.join(',')
+            + '&_t=' + Date.now();
+    }
+
+    /**
+     * 解析东财指数快照：只保留复盘展示的 6 个指数，缺字段不落 0（避免渲染假数据）
+     * @param {Object} resp 东财 ulist.np 响应
+     * @returns {Array} [{code,name,close,change,changeAmount,amount}]
+     */
+    function parseIndexSpot(resp) {
+        const node = (resp && resp.data) || {};
+        const raw = Array.isArray(node.diff)
+            ? node.diff
+            : (node.diff && typeof node.diff === 'object' ? Object.values(node.diff) : []);
+        const byCode = new Map();
+        raw.forEach(item => { if (item && item.f12 !== undefined) byCode.set(String(item.f12), item); });
+        return Object.keys(INDEX_NAMES).map(code => {
+            const item = byCode.get(code);
+            if (!item) return null;
+            return {
+                code,
+                name: INDEX_NAMES[code],
+                close: num(item.f2),
+                change: num(item.f3),
+                changeAmount: num(item.f4),
+                amount: num(item.f6)
+            };
+        }).filter(Boolean);
+    }
+
+    /**
+     * 解析乐咕市场活跃度页：表格为真实涨跌停/平盘/停牌，meta description 作兜底。
+     * 前端不引 DOMParser，直接从代理返回的 HTML 文本取数，避免额外依赖。
+     * @param {string} html 乐咕页面 HTML
+     * @returns {Object} market.activity 字段
+     */
+    function parseActivityHtml(html) {
+        if (!html || typeof html !== 'string') return {};
+        const out = {};
+        const tableNum = label => {
+            const re = new RegExp('<td[^>]*>\\s*' + label + '\\s*</td>\\s*<td[^>]*>\\s*([\\d.]+)\\s*</td>', 'i');
+            const m = re.exec(html);
+            return m ? num(m[1]) : null;
+        };
+        const pairs = {
+            upCount: '上涨', downCount: '下跌', flatCount: '平盘',
+            limitUp: '涨停', realLimitUp: '真实涨停',
+            limitDown: '跌停', realLimitDown: '真实跌停', suspend: '停牌'
+        };
+        Object.keys(pairs).forEach(key => {
+            const v = tableNum(pairs[key]);
+            if (v !== null) out[key] = key.indexOf('Count') >= 0 || key.indexOf('imit') >= 0 || key === 'suspend'
+                ? Math.round(v) : v;
+        });
+        const act = /<span class="metric-label">\s*活跃度\s*<\/span>\s*<span class="metric-value">\s*([\d.]+)%?/.exec(html);
+        if (act) out.activity = num(act[1]);
+        // meta 兜底：部分页面改版后表格类名可能变化，description 仍保留涨跌家数
+        const meta = /<meta name="description" content="([^"]+)"/.exec(html);
+        if (meta) {
+            const desc = meta[1];
+            const fallback = [
+                ['upCount', /(\d+)家上涨/], ['downCount', /(\d+)家下跌/],
+                ['limitUp', /(\d+)家涨停/], ['limitDown', /(\d+)家跌停/]
+            ];
+            fallback.forEach(([key, re]) => {
+                if (out[key] === undefined) {
+                    const m = re.exec(desc);
+                    if (m) out[key] = num(m[1]);
+                }
+            });
+        }
+        return out;
     }
 
     /**
@@ -248,18 +336,74 @@ const FupanRealtime = (function () {
         return out;
     }
 
+    /**
+     * 把实时大盘快照合并进 day.market：只覆盖有值的字段，接口失败时继续用缓存旧值。
+     * @param {Object} day 目标 day（原地修改）
+     * @param {Object} market fetchMarketSnapshot 结果
+     * @returns {Object} day
+     */
+    function applyMarketSnapshot(day, market) {
+        if (!day || !market) return day;
+        const cur = day.market || (day.market = { indices: [], activity: {}, allA: {} });
+        if (Array.isArray(market.indices) && market.indices.length) cur.indices = market.indices;
+        if (market.activity && Object.keys(market.activity).length) {
+            cur.activity = Object.assign({}, cur.activity || {}, market.activity);
+        }
+        if (market.allA && Object.keys(market.allA).length) {
+            cur.allA = Object.assign({}, cur.allA || {}, market.allA);
+        }
+        return day;
+    }
+
+    /**
+     * 拉取大盘实时快照：指数 JSON + 乐咕活跃度 HTML（文本请求不可用时只取指数）。
+     * 单项失败不影响其他项：指数失败时活动数据仍可展示，反之亦然。
+     * @param {Function} request StockAPI.request（JSON）
+     * @param {Function} [requestText] StockAPI.requestText（HTML）
+     * @returns {Promise<Object|null>} {indices, activity, allA}；全部失败返回 null
+     */
+    async function fetchMarketSnapshot(request, requestText) {
+        const out = { indices: [], activity: {}, allA: {} };
+        let html = null;
+        try {
+            if (typeof request === 'function') out.indices = parseIndexSpot(await request(indexSpotUrl()));
+        } catch (e) {
+            console.warn('实时指数拉取失败:', e.message);
+        }
+        if (typeof requestText === 'function') {
+            try { html = await requestText(LEGU_ACTIVITY_URL); }
+            catch (e) { console.warn('实时涨跌家数拉取失败:', e.message); }
+        }
+        out.activity = parseActivityHtml(html);
+
+        // 中证全A涨跌幅作为盘中等权中位数/均值的近似值（收盘缓存仍用全A逐股真实统计）
+        const allIdx = out.indices.find(i => i.code === '000985');
+        if (allIdx && allIdx.change !== null) {
+            out.allA.medianChange = allIdx.change;
+            out.allA.avgChange = allIdx.change;
+        }
+        // 全市场成交额=上证+深成+北证（与 Python market_total_amount 同口径）
+        const need = ['000001', '399001', '899050'];
+        const amounts = need.map(code => (out.indices.find(i => i.code === code) || {}).amount);
+        if (amounts.every(a => a !== null && a !== undefined)) {
+            out.allA.totalAmount = +amounts.reduce((s, a) => s + a, 0).toFixed(2);
+        }
+        return (out.indices.length || Object.keys(out.activity).length || Object.keys(out.allA).length) ? out : null;
+    }
+
     /** 深拷贝（避免污染传入的 base） */
     function clone(obj) {
         return JSON.parse(JSON.stringify(obj || {}));
     }
 
     /**
-     * 合并实时池数据到基准 day：
+     * 合并实时池与大盘快照到基准 day：
      * - 池/当日统计/情绪计数实时更新；
-     * - 指数、板块、评分、历史统计沿用 GitHub 缓存（评分依赖收盘，不实时刷新）；
+     * - 指数/涨跌家数/全A成交额有实时快照时覆盖，失败保留缓存；板块与评分沿用缓存；
      * - 缓存已有逐股字段（行业/龙虎榜/封成比/recentZt）按代码回填，避免重复请求。
+     * @param {Object} [market] fetchMarketSnapshot 结果
      */
-    function mergeRealtime(base, pools, blocks, dateNorm) {
+    function mergeRealtime(base, pools, blocks, dateNorm, market) {
         const d = String(dateNorm || '').replace(/-/g, '');
         // 缓存日期为 YYYY-MM-DD，调用入参为 YYYYMMDD，统一紧凑格式再比较
         const baseOk = base && String(base.date || '').replace(/-/g, '') === d;
@@ -297,6 +441,7 @@ const FupanRealtime = (function () {
                 sealRate: day.stats.sealRate, maxLB
             })
         });
+        applyMarketSnapshot(day, market);
         day.generatedAt = nowStr();
         day.dataSource = 'ths-realtime';   // 标记来源：三池来自同花顺实时接口
         day.partial = !baseOk;             // 无 GitHub 基准：仅三池，指数/板块/评分为空
@@ -313,9 +458,10 @@ const FupanRealtime = (function () {
      * @param {Object} base GitHub 缓存的 day
      * @param {{zt?: Array, dt?: Array, zb?: Array}} pools 实时池行
      * @param {Object} maps buildBlockMaps 结果
+     * @param {Object} [market] fetchMarketSnapshot 结果
      * @returns {Object} 新对象（不改入参）
      */
-    function enrichRealtime(base, pools, maps) {
+    function enrichRealtime(base, pools, maps, market) {
         const day = clone(base || skeletonDay(''));
         const indexBy = rows => {
             const m = new Map();
@@ -342,6 +488,7 @@ const FupanRealtime = (function () {
         apply(day.ztpool, 'zt');
         apply(day.dtpool, 'dt');
         apply(day.zbpool, 'zb');
+        applyMarketSnapshot(day, market);
         day.thsEnriched = true;
         day.realtimeAt = Date.now();
         return day;
@@ -373,31 +520,37 @@ const FupanRealtime = (function () {
     }
 
     /**
-     * 实时取整天数据：3 个池并发 + 最强风口（概念/原因）；
+     * 实时取整天数据：3 个池 + 最强风口 + 可选大盘快照并发；
      * 任一接口失败只影响对应部分，其余用 base 缓存兜底（"原有逻辑走兜底"）。
+     * @param {Function} [requestText] StockAPI.requestText（乐咕 HTML 文本请求）
+     * @param {{enrichOnly?: boolean, market?: boolean}} [opts] market=true 时拉大盘实时快照
      */
-    async function fetchRealtimeDay(dateNorm, base, request, opts) {
+    async function fetchRealtimeDay(dateNorm, base, request, opts, requestText) {
         const d = String(dateNorm || '').replace(/-/g, '');
-        const [zt, dt, zb, blocksResp] = await Promise.all([
+        const marketTask = (opts && opts.market)
+            ? fetchMarketSnapshot(request, requestText)
+            : Promise.resolve(null);
+        const [zt, dt, zb, blocksResp, market] = await Promise.all([
             fetchPool('zt', d, request),
             fetchPool('dt', d, request),
             fetchPool('zb', d, request),
             request(blockTopUrl(d)).catch(e => {
                 console.warn('最强风口拉取失败:', e.message);
                 return null;
-            })
+            }),
+            marketTask
         ]);
         const maps = buildBlockMaps(blocksResp);
         // enrichOnly：GitHub 已有该日完整缓存，只补同花顺字段（不动三池/统计/评分）
         if (opts && opts.enrichOnly && base && Array.isArray(base.ztpool) && base.ztpool.length) {
-            return enrichRealtime(base, { zt: zt || [], dt: dt || [], zb: zb || [] }, maps);
+            return enrichRealtime(base, { zt: zt || [], dt: dt || [], zb: zb || [] }, maps, market);
         }
         const pools = {
             zt: zt || (base && base.ztpool) || [],
             dt: dt || (base && base.dtpool) || [],
             zb: zb || (base && base.zbpool) || []
         };
-        return mergeRealtime(base, pools, maps, d);
+        return mergeRealtime(base, pools, maps, d, market);
     }
 
     /**
@@ -469,10 +622,10 @@ const FupanRealtime = (function () {
     return {
         THS_BASE, POOL_PATHS, POOL_FIELDS,
         num, fmtTime, decodeHighDays, normCode,
-        poolUrl, blockTopUrl,
-        normalizeRow, parsePoolResponse, buildBlockMaps,
+        poolUrl, blockTopUrl, indexSpotUrl,
+        normalizeRow, parsePoolResponse, buildBlockMaps, parseIndexSpot, parseActivityHtml,
         skeletonDay, buildSummaryEntry, missingTradingDates, nowStr,
-        mergeRealtime, enrichRealtime, stripVolatile,
+        mergeRealtime, enrichRealtime, stripVolatile, applyMarketSnapshot, fetchMarketSnapshot,
         fetchPool, fetchRealtimeDay, fetchStockDetail, clearDetailCache,
         isTradingWindow
     };

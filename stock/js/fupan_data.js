@@ -212,8 +212,8 @@ const FupanData = (function () {
     }
 
     /**
-     * 实时拉取指定交易日数据：同花顺 4 接口 → 与 GitHub 缓存合并 → 本机缓存
-     * - 当日：当日缓存 + 按间隔节流（盘中会变化）
+     * 实时拉取指定交易日数据：同花顺 4 接口 + 当日大盘快照 → 与 GitHub 缓存合并 → 本机缓存
+     * - 当日：三池/涨跌家数/指数按间隔节流刷新（盘中会变化）
      * - 历史日：收盘后数据已定型，本机永久缓存，命中后不再请求
      * 不改动 GitHub 缓存（回写由 Fupan 的「实时采集」流程完成）。
      * @param {string} dateStr YYYY-MM-DD
@@ -240,7 +240,9 @@ const FupanData = (function () {
                 try { base = await loadStaticDay(dateStr); } catch (e) { base = null; }
             }
             const day = await FupanRealtime.fetchRealtimeDay(
-                compact, base, (url) => StockAPI.request(url), { enrichOnly: !!(opts && opts.enrichOnly) });
+                compact, base, (url) => StockAPI.request(url),
+                Object.assign({}, opts, { market: !history, enrichOnly: !!(opts && opts.enrichOnly) }),
+                typeof StockAPI.requestText === 'function' ? (url) => StockAPI.requestText(url) : null);
             dayCache.set(dateStr, day);
             if (history) persistDay(dateStr, day);
             else saveRealtime(compact, day);

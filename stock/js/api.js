@@ -136,11 +136,11 @@ const StockAPI = (function () {
      * 通用请求方法（只走代理）
      * 代理失败时自动切换备用代理重试，每次重试增加指数退避延迟
      */
-    async function request(url, timeout = 15000) {
+    async function request(url, timeout = 15000, asText = false) {
         const maxAttempts = 1 + PROXY_CONFIG.backupUrls.length;
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
             try {
-                const data = await proxyRequest(url, timeout);
+                const data = await proxyRequest(url, timeout, asText);
                 PROXY_CONFIG.proxyFailCount = 0;
                 return data;
             } catch (proxyError) {
@@ -163,12 +163,22 @@ const StockAPI = (function () {
     }
 
     /**
+     * 通用请求（原始文本模式）：用于乐咕市场活跃度等 HTML 数据源，复用同一套代理/节流/重试。
+     * @param {string} url 目标URL
+     * @param {number} [timeout=15000] 超时毫秒
+     * @returns {Promise<string>} 响应正文
+     */
+    async function requestText(url, timeout = 15000) {
+        return request(url, timeout, true);
+    }
+
+    /**
      * 通过代理发送请求
      * 代理URL格式：{proxyUrl}/proxy?target={encodedTargetUrl}
      * TODO30.2：节流改为"出发槽预约"——每个请求预约 nextSlotTime 起飞（并发流间自动错峰），
      *          替代旧共享 lastRequestTime（并发时多个请求同读同写同一时间戳，等待后一齐发出）
      */
-    async function proxyRequest(targetUrl, timeout = 15000) {
+    async function proxyRequest(targetUrl, timeout = 15000, asText = false) {
         // 1. 检查是否需要全局退避（代理频繁失败后的冷却）
         const now = Date.now();
         if (proxyBackoffUntil > now) {
@@ -205,8 +215,8 @@ const StockAPI = (function () {
             throw new Error(`代理返回HTTP ${resp.status}`);
         }
 
-        const data = await resp.json();
-        if (data && data.error && (!data.success || data.success === false)) {
+        const data = asText ? await resp.text() : await resp.json();
+        if (!asText && data && data.error && (!data.success || data.success === false)) {
             throw new Error('代理错误: ' + (data.message || data.error));
         }
         return data;
@@ -1445,6 +1455,7 @@ const StockAPI = (function () {
         todayStr,
         // 原始代理请求（集合竞价等模块需要访问未封装的接口，统一复用节流/代理切换逻辑）
         request,
+        requestText,
         // ===== 内部纯函数（仅供Node测试使用，业务代码勿调用） =====
         _internals: {
             mergeKlinesByDate,
