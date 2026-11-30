@@ -3714,15 +3714,39 @@ tr.fp-cat-selected td.fp-cat-name {
 
 /* ===== TODO51：复盘实时直连 / 分时预览 / 涨停原因弹窗 ===== */
 /* TODO51 review：涨跌停池列数多（20+列），桌面端也必须按内容宽度撑开并在容器内横滚，
-   不能用 .stock-table 的 table-layout:fixed 把每列压成省略号 */
+   不能用 .stock-table 的 table-layout:fixed 把每列压成省略号。
+   TODO51.2.5 实拍修复：width:max-content 在 flex 容器内未生成滚动条，表格被压到容器宽
+   → 单元格全是省略号且右侧留白；改为 width:100% + 分池 min-width 固定下限：
+   宽屏铺满容器无留白，窄屏由 wrapper 横向滚动。 */
+.fp-zt-list > .table-wrapper {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+}
+
 .fp-zt-list {
     max-width: 100%;
 }
 
 table.fp-pool-table {
     table-layout: auto;
-    min-width: max-content;
-    width: max-content;
+    width: 100%;
+    max-width: none;
+}
+
+table.fp-pool-zt {
+    min-width: 1800px;
+}
+
+table.fp-pool-zt.fp-preview-on {
+    min-width: 2040px;
+}
+
+table.fp-pool-dt,
+table.fp-pool-zb {
+    min-width: 1200px;
 }
 
 table.fp-pool-table th,

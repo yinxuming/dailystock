@@ -1519,7 +1519,7 @@ const FupanRenderer = (function () {
             </tr>`).join('');
         return `
             <div class="table-wrapper">
-                <table class="stock-table fp-pool-table">
+                <table class="stock-table fp-pool-table fp-pool-zt">
                     <thead><tr>
                         ${POOL_CHECK_TH}
                         <th>#</th><th>名称</th><th>代码</th>
@@ -1561,7 +1561,7 @@ const FupanRenderer = (function () {
             </tr>`).join('');
         return `
             <div class="table-wrapper">
-                <table class="stock-table fp-pool-table">
+                <table class="stock-table fp-pool-table fp-pool-dt">
                     <thead><tr>
                         ${POOL_CHECK_TH}
                         <th>#</th><th>名称</th><th>代码</th><th>现价</th><th>跌跌幅%</th><th>成交额</th>
@@ -1602,7 +1602,7 @@ const FupanRenderer = (function () {
         }).join('');
         return `
             <div class="table-wrapper">
-                <table class="stock-table fp-pool-table">
+                <table class="stock-table fp-pool-table fp-pool-zb">
                     <thead><tr>
                         ${POOL_CHECK_TH}
                         <th>#</th><th>名称</th><th>代码</th><th>现价</th><th>涨跌幅%</th><th>涨停价</th><th>距涨停%</th>
