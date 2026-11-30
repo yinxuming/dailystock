@@ -78,18 +78,50 @@
     var userIdTimer = setInterval(patchF10UserId, 30);
     setTimeout(function () { clearInterval(userIdTimer); }, 5000);
 
-    // 主题使用当前项目暗色风格：只在原站样式之后追加覆盖，不改业务结构
+    // UI定制：恢复原站浅色背景；广告位移除；6卡平铺；打板预警改为同款卡片并放到涨停打开后面
+    function escapeHtml(value) {
+        return String(value === null || value === undefined ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function applyUiOverrides() {
+        try {
+            // 广告banner：整块移除，避免继续发图片请求和保留跳转逻辑入口
+            var banner = document.querySelector('.baner-wrapper');
+            if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
+
+            // 打板预警：保留原节点（保留Vue点击跳转事件），替换成与数据卡一致的文字卡片，
+            // 并移动到第3个数据卡「涨停打开」后面。
+            var wrap = document.querySelector('.swiper-card .swiper-wrapper');
+            var warn = document.querySelector('.boardWran-box');
+            if (wrap && warn && !warn.classList.contains('zt-warning-cell')) {
+                var cells = wrap.querySelectorAll('.cell-wrapper');
+                var msg = warn.querySelector('.board-message');
+                var text = msg ? String(msg.innerText || msg.textContent || '').trim() : '';
+                warn.classList.add('zt-warning-cell');
+                warn.innerHTML = '<div class="cell-header"><span>打板预警</span></div>'
+                    + '<div class="cell-body"><div class="zt-warn-text" title="' + escapeHtml(text) + '">'
+                    + (escapeHtml(text) || '暂无预警') + '</div></div>';
+                if (cells.length >= 3 && cells[2].parentNode) {
+                    cells[2].parentNode.insertBefore(warn, cells[2].nextSibling);
+                }
+            }
+        } catch (e) {
+            console.warn('涨停聚焦UI适配失败:', e.message);
+        }
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
-        try { document.body.classList.add('black-new'); } catch (e) { /* 忽略 */ }
-        var style = document.createElement('style');
-        style.textContent = [
-            'html,body,#app{background:#0f141f!important;color:#d8e1ee!important}',
-            '.van-nav-bar,.van-tab,.van-cell,.van-popup,.van-dialog{background:#151c29!important;color:#d8e1ee!important}',
-            '.van-tab--active{color:#4dabf7!important}',
-            'table,th,td,.van-cell{border-color:#2b3444!important}',
-            'img[src*="card_bg"],img[src*="empty"]{opacity:.85}'
-        ].join('');
-        document.head.appendChild(style);
+        var link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = 'vendor/zt_ui_override.css';
+        document.head.appendChild(link);
+        applyUiOverrides();
+        if (typeof MutationObserver !== 'undefined') {
+            var observer = new MutationObserver(function () { applyUiOverrides(); });
+            observer.observe(document.documentElement || document, { childList: true, subtree: true });
+        }
     });
 
     window.__ZT_PROXY_ADAPTER__ = true;

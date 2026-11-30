@@ -1,0 +1,136 @@
+/* TODO52 用户定制：恢复原站浅色背景，平铺6个数据卡，去图片背景与广告位，重做打板预警卡 */
+
+html,
+body,
+body.black,
+body.black-new,
+body[theme-mode="black"],
+html[theme-mode="black"] body {
+    background: #fff !important;
+    color: #323232 !important;
+}
+
+#app {
+    background: #fff !important;
+}
+
+/* 6个组件平铺：消除 Swiper 分页、内联宽度与位移 */
+.swiper-card .swiper-wrapper {
+    transform: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: flex-start !important;
+}
+
+.swiper-card .chartsBox-swiper-block,
+.swiper-card .swiper-slide {
+    display: contents !important;
+    width: auto !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+}
+
+.swiper-card .swiper-pagination,
+.swiper-card .swiper-pagination-bullets,
+.swiper-card .swiper-button-next,
+.swiper-card .swiper-button-prev {
+    display: none !important;
+}
+
+/* 数据卡去图片背景，改用样式渲染 */
+.cell-wrapper[data-v-b5009508] {
+    width: 2.05rem !important;
+    min-width: 1.9rem !important;
+    height: 1.9rem !important;
+    margin: 0 .08rem .14rem 0 !important;
+    background: #fff !important;
+    border: 1px solid #f0d8d8 !important;
+    box-shadow: 0 2px 10px rgba(233, 48, 48, .08) !important;
+    border-radius: .28rem !important;
+    overflow: hidden;
+}
+
+.cell-wrapper .cell-header[data-v-b5009508],
+.cell-wrapper .header-fall[data-v-b5009508] {
+    height: .58rem !important;
+    background: linear-gradient(135deg, #fff3f3 0%, #ffe3e3 100%) !important;
+    border-bottom: 1px solid #f6d6d6;
+}
+
+.cell-wrapper .header-fall[data-v-b5009508] {
+    background: linear-gradient(135deg, #f0fff5 0%, #e0f8e9 100%) !important;
+    border-bottom-color: #cdeed8;
+}
+
+.cell-wrapper .cell-body[data-v-b5009508] {
+    padding: .06rem 0;
+}
+
+/* 广告banner整块移除（DOM 也会由适配器清理） */
+.baner-wrapper[data-v-63d71b20],
+.baner-wrapper {
+    display: none !important;
+}
+
+/* 打板预警：去图片，改成与数据卡一致的可点击组件 */
+.boardWran-box {
+    margin: 0 .08rem .14rem 0 !important;
+    height: 1.9rem !important;
+    min-width: 1.9rem !important;
+    width: 2.05rem !important;
+    padding: 0 !important;
+    border: 1px solid #f0d8d8 !important;
+    border-radius: .28rem !important;
+    background: #fff !important;
+    box-shadow: 0 2px 10px rgba(233, 48, 48, .08) !important;
+    display: block !important;
+    cursor: pointer;
+    overflow: hidden;
+}
+
+.boardWran-box .m-board-image,
+.boardWran-box .board-jump-wrapper {
+    display: none !important;
+}
+
+.boardWran-box .cell-header {
+    height: .58rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #fff3f3 0%, #ffe3e3 100%) !important;
+    border-bottom: 1px solid #f6d6d6;
+    font-size: .28rem;
+    font-weight: 600;
+}
+
+.boardWran-box .cell-body {
+    height: 1.3rem;
+    padding: .06rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.boardWran-box .zt-warn-text {
+    width: 100%;
+    text-align: center;
+    font-size: .22rem;
+    line-height: .32rem;
+    color: #e93030;
+    word-break: break-all;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+@media (max-width: 768px) {
+    .cell-wrapper[data-v-b5009508],
+    .boardWran-box {
+        width: 1.8rem !important;
+        min-width: 1.8rem !important;
+    }
+}

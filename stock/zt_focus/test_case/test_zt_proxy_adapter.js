@@ -18,9 +18,11 @@ function NativeXHR() {
 const ctx = {
     console, Object, encodeURIComponent, String,
     setInterval: function () { return 1; }, clearInterval: function () {}, setTimeout: function () { return 1; },
+    MutationObserver: function () { this.observe = function () {}; },
     location: { protocol: 'https:' },
     Request: function (url) { this.url = url; },
     document: {
+        documentElement: {},
         addEventListener: function () {},
         createElement: function () { return { textContent: '' }; },
         head: { appendChild: function () {} },
