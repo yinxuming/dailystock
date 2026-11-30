@@ -1192,7 +1192,7 @@ const FupanRenderer = (function () {
         const table = pool === 'zt' ? ztPoolTable(rows) : (pool === 'dt' ? dtPoolTable(rows) : zbPoolTable(rows));
         listEl.innerHTML = `<h4 class="fp-chart-title">${esc(poolNames[pool])}：${esc(catLabel)}（${rows.length}只）</h4>${batchBar}${table}`;
         bindPoolBatch(listEl);
-        if (pool === 'zt') bindPoolDetail(listEl);  // TODO51：分时预览/涨停原因详情（点击+左滑）
+        if (pool === 'zt') bindPoolDetail(listEl);  // TODO51.2.7：分时预览已常驻，仅绑定涨停原因详情点击
 
         // TODO31：列设置（三池表均超7列；按池类型独立持久化；锁定名称列；
         // 复选框列（fp-pool-check-th）不放齿轮；池切换列数变化时apply自动适配）
@@ -1208,7 +1208,7 @@ const FupanRenderer = (function () {
                 // TODO51.2.6：列宽模型从 auto 改为 fixed，旧持久化的 auto 宽度会继续把名称列撑宽；
                 // 换 key 做一次性迁移，让用户从新的默认列宽开始调宽。
                 key: 'fp_pool_v2_' + pool,
-                // 分时预览列由"行左滑"控制显隐，锁定以免列设置面板的显隐开关与之冲突
+                // TODO51.2.7：分时预览列常驻，锁定以免列设置面板隐藏后固定列宽错位
                 lockKeys: pool === 'zt' ? ['名称', '分时预览'] : ['名称'],
                 skipGearClasses: ['fp-pool-check-th']
             });
@@ -1385,102 +1385,15 @@ const FupanRenderer = (function () {
     }
 
     /**
-     * TODO51.2.4：在行内展开/收起分时预览（同一时间只展开一行；表头该列随之一并显示以保持对齐）
-     * @param {HTMLTableRowElement} tr 目标行
-     * @param {boolean} [toggle=false] true=点击图收起（已展开则收起，否则展开）
-     */
-    function toggleRowPreview(tr, toggle) {
-        const table = tr.closest('table.fp-pool-table');
-        if (!table || !tr.querySelector('td.fp-preview-col')) return;
-        const open = tr.classList.contains('fp-preview-open');
-        const next = toggle ? !open : true;
-        table.querySelectorAll('tr.fp-preview-open').forEach(r => r.classList.remove('fp-preview-open'));
-        if (next) {
-            tr.classList.add('fp-preview-open');
-            table.classList.add('fp-preview-on');
-            // 刚展开的单元格可能落在横向滚动区外：滚动到可见（不打断纵向页面）
-            const wrap = table.closest('.table-wrapper');
-            const cell = tr.querySelector('td.fp-preview-col');
-            if (wrap && cell) {
-                const left = cell.offsetLeft;
-                if (left + cell.offsetWidth > wrap.scrollLeft + wrap.clientWidth
-                    || left < wrap.scrollLeft) {
-                    wrap.scrollTo({ left: Math.max(0, left - 8), behavior: 'smooth' });
-                }
-            }
-        } else {
-            table.classList.remove('fp-preview-on');
-        }
-    }
-
-    /**
-     * TODO51.2.4：涨停池行手势 + 涨停原因点击
-     * - 左滑（手机）/ 按住左键向左拖（电脑）≥50px 且纵向位移 <40px → 展开该行分时预览
-     * - 右滑 ≥50px → 收起；点击已展开的分时图 → 收起
-     * - 点击「涨停原因」单元格 → 详情弹窗
-     * 用 pointer 事件统一鼠标与触摸；绑定到列表容器一次（renderPoolList 会重建内部 DOM）
+     * TODO51.2.7：涨停池「涨停原因」点击处理。
+     * 分时预览列已常驻在代码与现价之间，不再绑定左滑展开/收起手势；
+     * 事件绑定到列表容器一次（renderPoolList 会重建内部 DOM），只保留详情弹窗入口。
+     * @param {HTMLElement} listEl 涨停池列表容器
      */
     function bindPoolDetail(listEl) {
         if (!listEl || ztDetailBound) return;
         ztDetailBound = true;
-        let start = null;   // {x, y, tr, dragging}
-
-        listEl.addEventListener('pointerdown', e => {
-            if (e.button !== 0 && e.pointerType === 'mouse') { start = null; return; }
-            const tr = e.target.closest && e.target.closest('tr');
-            if (!tr || !tr.closest('table.fp-pool-table') || !tr.querySelector('td.fp-preview-col')) {
-                start = null;
-                return;
-            }
-            // 复选框/按钮/下拉保持原有点击行为，不作为手势起点（名称链接可以起手，拖动后抑制点击跳转）
-            if (e.target.closest('button, input, select, textarea, label')) { start = null; return; }
-            suppressClick = false;
-            start = { x: e.clientX, y: e.clientY, tr, dragging: false };
-        });
-
-        listEl.addEventListener('pointermove', e => {
-            if (!start || start.dragging) return;
-            if (Math.abs(e.clientX - start.x) > 6 && Math.abs(e.clientX - start.x) > Math.abs(e.clientY - start.y)) {
-                start.dragging = true;
-                listEl.classList.add('fp-row-dragging');   // 拖动中禁用文本选择
-                try { listEl.setPointerCapture(e.pointerId); } catch (err) { /* 部分环境不支持 */ }
-            }
-        });
-
-        let suppressClick = false;   // 手势刚处理完：吞掉随后的 click（防止拖动名称链接后跳转同花顺）
-
-        const finish = (e, cancelled) => {
-            if (!start) return;
-            const s = start;
-            start = null;
-            listEl.classList.remove('fp-row-dragging');
-            if (cancelled || !s.dragging) return;           // 浏览器接管滚动 / 普通点击：不处理
-            suppressClick = true;                            // 已处理拖动：吞掉随后的 click
-            setTimeout(() => { suppressClick = false; }, 0); // 兜底复位（没有 click 跟随时）
-            const dx = e.clientX - s.x;
-            const dy = e.clientY - s.y;
-            if (Math.abs(dy) > 40) return;                   // 纵向滚动为主，不处理
-            if (dx <= -50) {
-                toggleRowPreview(s.tr, false);                // 左滑：展开
-            } else if (dx >= 50 && s.tr.classList.contains('fp-preview-open')) {
-                toggleRowPreview(s.tr, true);                // 右滑：收起
-            }
-        };
-        listEl.addEventListener('pointerup', e => finish(e, false));
-        listEl.addEventListener('pointercancel', e => finish(e, true));
-
         listEl.addEventListener('click', e => {
-            if (suppressClick) {
-                suppressClick = false;
-                if (e.cancelable) e.preventDefault();
-                e.stopPropagation();
-                return;
-            }
-            if (e.target.closest('td.fp-preview-col')) {       // 点击分时图：收起
-                const tr = e.target.closest('tr');
-                if (tr) toggleRowPreview(tr, true);
-                return;
-            }
             const reason = e.target.closest('[data-fp-detail-reason]');
             if (reason) openStockDetailModal(reason.dataset.fpDetailReason, reason.dataset.fpDetailName, reason.dataset.fpDetailType);
         });
@@ -1499,7 +1412,7 @@ const FupanRenderer = (function () {
                 <td class="col-rank" data-v="${i + 1}">${i + 1}</td>
                 <td class="col-name">${stockLink(s.code, s.name)}</td>
                 <td class="col-code">${esc(s.code)}</td>
-                <td class="fp-preview-col" title="当日分时涨幅（同花顺 time_preview）。向右滑动或点击收起">${sparkSvg(s.timePreview, 240, 56)}</td>
+                <td class="fp-preview-col" title="当日分时涨幅（同花顺 time_preview）">${sparkSvg(s.timePreview, 240, 56)}</td>
                 <td data-v="${s.price ?? ''}">${s.price !== null && s.price !== undefined ? s.price.toFixed(2) : '--'}</td>
                 <td class="${FupanData.changeClass(s.change)}" data-v="${s.change ?? ''}">${FupanData.formatChange(s.change)}%</td>
                 <td data-v="${s.amount ?? ''}">${FupanData.formatAmount(s.amount)}</td>
@@ -1525,7 +1438,7 @@ const FupanRenderer = (function () {
                     <thead><tr>
                         ${POOL_CHECK_TH}
                         <th>#</th><th>名称</th><th>代码</th>
-                        <th class="fp-preview-col" title="默认隐藏。在行上向左滑动（手机）或按住鼠标左键向左拖动（电脑）显示该行分时预览；向右滑动或点击图收起">分时预览</th>
+                        <th class="fp-preview-col" title="当日分时涨幅（同花顺 time_preview）">分时预览</th>
                         <th>现价</th><th>涨跌幅%</th><th>成交额</th><th>流通市值</th>
                         <th>换手%</th><th>封单额</th><th title="封单额/成交额，越大封板越坚决">封成比</th>
                         <th>首次封板</th><th>最后封板</th><th>开板</th>

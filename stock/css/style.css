@@ -3736,12 +3736,8 @@ table.fp-pool-table {
     max-width: none;
 }
 
+/* TODO51.2.7：分时预览列常驻，表宽固定包含该列（默认列宽合计 1668px） */
 table.fp-pool-zt {
-    width: 1428px;
-    min-width: 1428px;
-}
-
-table.fp-pool-zt.fp-preview-on {
     width: 1668px;
     min-width: 1668px;
 }
@@ -3823,36 +3819,17 @@ table.fp-pool-table td {
     color: #64748b;
 }
 
-/* TODO51.2.4：分时预览列默认隐藏，行左滑（tr.fp-preview-open）时才在"代码"与"现价"之间展现；
-   表头该列随之显示以保证列对齐（display:none 的单元格不参与表格列布局） */
+/* TODO51.2.7：分时预览列常驻在「代码」与「现价」之间，移除左滑展开/收起逻辑；
+   列设置仍锁定该列，避免误隐藏后列序与固定宽度错位。 */
 table.fp-pool-table th.fp-preview-col,
 table.fp-pool-table td.fp-preview-col {
-    display: none;
-}
-
-table.fp-pool-table.fp-preview-on th.fp-preview-col,
-table.fp-pool-table tr.fp-preview-open td.fp-preview-col {
     display: table-cell;
 }
 
 table.fp-pool-table td.fp-preview-col {
+    width: 240px;
     min-width: 240px;
-    cursor: pointer;
     background: #111a2e;
-}
-
-.fp-zt-list.fp-row-dragging,
-.fp-zt-list.fp-row-dragging * {
-    user-select: none !important;
-    -webkit-user-select: none !important;
-    cursor: grabbing;
-}
-
-/* TODO51.2.6：涨停池整行都是左滑手势区；禁止浏览器抢占横向触摸，
-   否则 pointercancel 会让分时预览手势失效。横向滚动仍可用鼠标/触控板/滚动条。 */
-table.fp-pool-zt th,
-table.fp-pool-zt td {
-    touch-action: pan-y;
 }
 
 .fp-spark {
