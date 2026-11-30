@@ -3713,11 +3713,11 @@ tr.fp-cat-selected td.fp-cat-name {
 }
 
 /* ===== TODO51：复盘实时直连 / 分时预览 / 涨停原因弹窗 ===== */
-/* TODO51 review：涨跌停池列数多（20+列），桌面端也必须按内容宽度撑开并在容器内横滚，
-   不能用 .stock-table 的 table-layout:fixed 把每列压成省略号。
-   TODO51.2.5 实拍修复：width:max-content 在 flex 容器内未生成滚动条，表格被压到容器宽
-   → 单元格全是省略号且右侧留白；改为 width:100% + 分池 min-width 固定下限：
-   宽屏铺满容器无留白，窄屏由 wrapper 横向滚动。 */
+/* TODO51 review：涨跌停池列数多（20+列），桌面端也必须在容器内横滚，不能把单元格压成省略号。
+   TODO51.2.5 修复滚动容器：.fp-zt-list 是 flex 子项，wrapper 必须锁宽，overflow-x:auto 才生效。
+   TODO51.2.6 实拍修复：auto 布局会把"名称"列拉得过宽，且列设置 th.style.width 在 auto 下不稳定；
+   改为 fixed 布局 + 每列显式宽度（名称=72px），宽度总和=表格宽度，列设置调宽即时生效；
+   涨停池展开分时预览时表格宽度增加 240px，预览列紧随代码列展现。 */
 .fp-zt-list > .table-wrapper {
     width: 100%;
     max-width: 100%;
@@ -3731,23 +3731,82 @@ tr.fp-cat-selected td.fp-cat-name {
 }
 
 table.fp-pool-table {
-    table-layout: auto;
-    width: 100%;
+    table-layout: fixed;
+    border-spacing: 0;
     max-width: none;
 }
 
 table.fp-pool-zt {
-    min-width: 1800px;
+    width: 1428px;
+    min-width: 1428px;
 }
 
 table.fp-pool-zt.fp-preview-on {
-    min-width: 2040px;
+    width: 1668px;
+    min-width: 1668px;
 }
 
-table.fp-pool-dt,
-table.fp-pool-zb {
-    min-width: 1200px;
+table.fp-pool-dt {
+    width: 748px;
+    min-width: 748px;
 }
+
+table.fp-pool-zb {
+    width: 802px;
+    min-width: 802px;
+}
+
+/* 涨停池默认列宽（含隐藏的分时预览列；顺序与 ztPoolTable 表头一致） */
+table.fp-pool-zt th:nth-child(1), table.fp-pool-zt td:nth-child(1) { width: 30px; }
+table.fp-pool-zt th:nth-child(2), table.fp-pool-zt td:nth-child(2) { width: 34px; }
+table.fp-pool-zt th:nth-child(3), table.fp-pool-zt td:nth-child(3) { width: 72px; }
+table.fp-pool-zt th:nth-child(4), table.fp-pool-zt td:nth-child(4) { width: 68px; }
+table.fp-pool-zt th:nth-child(5), table.fp-pool-zt td:nth-child(5) { width: 240px; }
+table.fp-pool-zt th:nth-child(6), table.fp-pool-zt td:nth-child(6) { width: 56px; }
+table.fp-pool-zt th:nth-child(7), table.fp-pool-zt td:nth-child(7) { width: 64px; }
+table.fp-pool-zt th:nth-child(8), table.fp-pool-zt td:nth-child(8) { width: 76px; }
+table.fp-pool-zt th:nth-child(9), table.fp-pool-zt td:nth-child(9) { width: 76px; }
+table.fp-pool-zt th:nth-child(10), table.fp-pool-zt td:nth-child(10) { width: 50px; }
+table.fp-pool-zt th:nth-child(11), table.fp-pool-zt td:nth-child(11) { width: 76px; }
+table.fp-pool-zt th:nth-child(12), table.fp-pool-zt td:nth-child(12) { width: 54px; }
+table.fp-pool-zt th:nth-child(13), table.fp-pool-zt td:nth-child(13) { width: 70px; }
+table.fp-pool-zt th:nth-child(14), table.fp-pool-zt td:nth-child(14) { width: 70px; }
+table.fp-pool-zt th:nth-child(15), table.fp-pool-zt td:nth-child(15) { width: 44px; }
+table.fp-pool-zt th:nth-child(16), table.fp-pool-zt td:nth-child(16) { width: 54px; }
+table.fp-pool-zt th:nth-child(17), table.fp-pool-zt td:nth-child(17) { width: 46px; }
+table.fp-pool-zt th:nth-child(18), table.fp-pool-zt td:nth-child(18) { width: 76px; }
+table.fp-pool-zt th:nth-child(19), table.fp-pool-zt td:nth-child(19) { width: 52px; }
+table.fp-pool-zt th:nth-child(20), table.fp-pool-zt td:nth-child(20) { width: 180px; }
+table.fp-pool-zt th:nth-child(21), table.fp-pool-zt td:nth-child(21) { width: 88px; }
+table.fp-pool-zt th:nth-child(22), table.fp-pool-zt td:nth-child(22) { width: 92px; }
+
+/* 跌停/炸板池默认列宽（列数较少，宽度总和与表格宽度一致） */
+table.fp-pool-dt th:nth-child(1), table.fp-pool-dt td:nth-child(1) { width: 30px; }
+table.fp-pool-dt th:nth-child(2), table.fp-pool-dt td:nth-child(2) { width: 34px; }
+table.fp-pool-dt th:nth-child(3), table.fp-pool-dt td:nth-child(3) { width: 72px; }
+table.fp-pool-dt th:nth-child(4), table.fp-pool-dt td:nth-child(4) { width: 68px; }
+table.fp-pool-dt th:nth-child(5), table.fp-pool-dt td:nth-child(5) { width: 56px; }
+table.fp-pool-dt th:nth-child(6), table.fp-pool-dt td:nth-child(6) { width: 64px; }
+table.fp-pool-dt th:nth-child(7), table.fp-pool-dt td:nth-child(7) { width: 76px; }
+table.fp-pool-dt th:nth-child(8), table.fp-pool-dt td:nth-child(8) { width: 50px; }
+table.fp-pool-dt th:nth-child(9), table.fp-pool-dt td:nth-child(9) { width: 76px; }
+table.fp-pool-dt th:nth-child(10), table.fp-pool-dt td:nth-child(10) { width: 70px; }
+table.fp-pool-dt th:nth-child(11), table.fp-pool-dt td:nth-child(11) { width: 60px; }
+table.fp-pool-dt th:nth-child(12), table.fp-pool-dt td:nth-child(12) { width: 92px; }
+
+table.fp-pool-zb th:nth-child(1), table.fp-pool-zb td:nth-child(1) { width: 30px; }
+table.fp-pool-zb th:nth-child(2), table.fp-pool-zb td:nth-child(2) { width: 34px; }
+table.fp-pool-zb th:nth-child(3), table.fp-pool-zb td:nth-child(3) { width: 72px; }
+table.fp-pool-zb th:nth-child(4), table.fp-pool-zb td:nth-child(4) { width: 68px; }
+table.fp-pool-zb th:nth-child(5), table.fp-pool-zb td:nth-child(5) { width: 56px; }
+table.fp-pool-zb th:nth-child(6), table.fp-pool-zb td:nth-child(6) { width: 64px; }
+table.fp-pool-zb th:nth-child(7), table.fp-pool-zb td:nth-child(7) { width: 70px; }
+table.fp-pool-zb th:nth-child(8), table.fp-pool-zb td:nth-child(8) { width: 70px; }
+table.fp-pool-zb th:nth-child(9), table.fp-pool-zb td:nth-child(9) { width: 76px; }
+table.fp-pool-zb th:nth-child(10), table.fp-pool-zb td:nth-child(10) { width: 50px; }
+table.fp-pool-zb th:nth-child(11), table.fp-pool-zb td:nth-child(11) { width: 70px; }
+table.fp-pool-zb th:nth-child(12), table.fp-pool-zb td:nth-child(12) { width: 50px; }
+table.fp-pool-zb th:nth-child(13), table.fp-pool-zb td:nth-child(13) { width: 92px; }
 
 table.fp-pool-table th,
 table.fp-pool-table td {
@@ -3789,9 +3848,10 @@ table.fp-pool-table td.fp-preview-col {
     cursor: grabbing;
 }
 
-/* 名称/代码列是行左滑的"手势区"：横向触摸交给手势识别（其余列仍由容器横向滚动） */
-table.fp-pool-table td.col-name,
-table.fp-pool-table td.col-code {
+/* TODO51.2.6：涨停池整行都是左滑手势区；禁止浏览器抢占横向触摸，
+   否则 pointercancel 会让分时预览手势失效。横向滚动仍可用鼠标/触控板/滚动条。 */
+table.fp-pool-zt th,
+table.fp-pool-zt td {
     touch-action: pan-y;
 }
 

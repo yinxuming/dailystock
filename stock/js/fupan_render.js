@@ -1205,7 +1205,9 @@ const FupanRenderer = (function () {
                 if (txt) td.title = txt;
             });
             TableColSettings.apply(poolTable, {
-                key: 'fp_pool_' + pool,
+                // TODO51.2.6：列宽模型从 auto 改为 fixed，旧持久化的 auto 宽度会继续把名称列撑宽；
+                // 换 key 做一次性迁移，让用户从新的默认列宽开始调宽。
+                key: 'fp_pool_v2_' + pool,
                 // 分时预览列由"行左滑"控制显隐，锁定以免列设置面板的显隐开关与之冲突
                 lockKeys: pool === 'zt' ? ['名称', '分时预览'] : ['名称'],
                 skipGearClasses: ['fp-pool-check-th']
