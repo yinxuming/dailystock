@@ -9,6 +9,7 @@
     <title>股票严重异动监控系统</title>
     <link rel="stylesheet" href="css/style.css?v=36">
     <link rel="stylesheet" href="call_auction/ca.css?v=2">
+    <link rel="stylesheet" href="zt_focus/zt.css?v=1">
 </head>
 <body>
     <div class="app-layout">
@@ -19,6 +20,7 @@
                 <button class="menu-item active" data-tab="market" title="市场行情异动监控">市场行情</button>
                 <button class="menu-item" data-tab="fupan" title="每日复盘：大盘/板块轮动/涨跌停/评分预测">每日复盘</button>
                 <button class="menu-item" data-tab="callauction" title="集合竞价：9:25 后查看当日竞价评级与异动">集合竞价</button>
+                <button class="menu-item" data-tab="ztfocus" title="涨停聚焦：涨停强度/最强风口/连板天梯">涨停聚焦</button>
                 <button class="menu-item" data-tab="watchlist" title="自选股异动监控与浏览">自选</button>
                 <button class="menu-item" data-tab="settings" title="系统设置">设置</button>
             </nav>
@@ -210,6 +212,9 @@
                     <div id="caSchemeBody" class="ca-scheme-body" style="display:none"></div>
                 </section>
             </section>
+
+            <!-- ===== 菜单：涨停聚焦（TODO52：同花顺涨停强度/最强风口/连板天梯） ===== -->
+            <section id="page-ztfocus" class="page"></section>
 
             <!-- ===== 菜单4：自选（TODO16.1去异动tab仅浏览视图；TODO16.2分组栏） ===== -->
             <section id="page-watchlist" class="page">
@@ -410,6 +415,8 @@
     <script src="call_auction/ca_scheme.js?v=1"></script>
     <script src="call_auction/ca_render.js?v=2"></script>
     <script src="call_auction/ca.js?v=3"></script>
-    <script src="js/main.js?v=30"></script>
+    <script src="zt_focus/zt_data.js?v=1"></script>
+    <script src="zt_focus/zt_render.js?v=1"></script>
+    <script src="js/main.js?v=31"></script>
 </body>
 </html>

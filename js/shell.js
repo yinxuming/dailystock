@@ -26,7 +26,7 @@ const Shell = (function () {
     const COLLAPSED_KEY = 'dailystock_menu_collapsed';
 
     // stock应用页面（共用appFrame）
-    const STOCK_PAGES = ['market', 'fupan', 'callauction', 'watchlist', 'settings'];
+    const STOCK_PAGES = ['market', 'fupan', 'callauction', 'ztfocus', 'watchlist', 'settings'];
 
     // 当前激活菜单（默认板块资金）
     let activeMenu = 'sector';

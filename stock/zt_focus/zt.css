@@ -1,0 +1,241 @@
+/* TODO52 涨停聚焦：沿用当前项目暗色主题，原生表格与卡片布局，不依赖同花顺站点样式运行 */
+
+#page-ztfocus .zt-header {
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.zt-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.zt-date-label {
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.zt-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.zt-main-tabs {
+    margin-bottom: 10px;
+}
+
+.zt-warn {
+    margin: 0 0 10px;
+    padding: 8px 12px;
+    border: 1px solid rgba(255, 176, 32, .35);
+    border-radius: 4px;
+    background: rgba(255, 176, 32, .08);
+    color: var(--warning-color, #ffb020);
+    font-size: 12px;
+}
+
+.zt-sub-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.zt-table-wrapper {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.zt-table {
+    table-layout: auto;
+    width: max-content;
+    min-width: 100%;
+    font-size: 12px;
+}
+
+.zt-table th,
+.zt-table td {
+    padding: 6px 8px;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.zt-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+}
+
+.zt-preview {
+    width: 220px;
+    min-width: 220px;
+}
+
+.zt-spark {
+    display: block;
+    width: 220px;
+    height: 52px;
+}
+
+.zt-reason {
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+.zt-reason:hover {
+    color: var(--accent-color, #4dabf7);
+}
+
+.zt-muted {
+    color: var(--text-secondary);
+}
+
+.zt-wind-card {
+    margin-bottom: 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-secondary);
+    overflow: hidden;
+}
+
+.zt-wind-card > header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.zt-wind-card > header strong {
+    color: var(--text-primary);
+    font-size: 14px;
+}
+
+.zt-wind-no {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent-color, #4dabf7);
+    color: #fff;
+}
+
+.zt-ladder-group {
+    min-width: 180px;
+    padding: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-secondary);
+}
+
+.zt-ladder-group h4 {
+    margin: 0 0 8px;
+    color: var(--accent-color, #4dabf7);
+}
+
+.zt-ladder-group h4 span {
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: normal;
+}
+
+#ztBody:has(.zt-ladder-group) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.zt-ladder-stock {
+    padding: 6px 8px;
+    margin-bottom: 6px;
+    border-radius: 4px;
+    background: var(--bg-tertiary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.zt-ladder-stock em {
+    margin-left: auto;
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-style: normal;
+}
+
+.zt-empty {
+    padding: 30px;
+    text-align: center;
+    color: var(--text-secondary);
+}
+
+.zt-tag-FIRST_LIMIT { color: #f05b5b; }
+.zt-tag-LIMIT_BACK { color: #ffb020; }
+.zt-tag-LIMIT_FAILED { color: #26a269; }
+
+.zt-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.zt-modal-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, .6);
+}
+
+.zt-modal-box {
+    position: relative;
+    width: min(720px, calc(100vw - 40px));
+    max-height: calc(100vh - 80px);
+    overflow: auto;
+    padding: 18px 22px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+}
+
+.zt-modal-box h3 {
+    margin: 0 0 12px;
+}
+
+.zt-modal-box #ztModalBody {
+    white-space: pre-wrap;
+    line-height: 1.6;
+    font-size: 13px;
+}
+
+.zt-modal-close {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 22px;
+    cursor: pointer;
+}
+
+@media (max-width: 768px) {
+    .zt-toolbar { gap: 6px; }
+    .zt-wind-card > header { flex-wrap: wrap; gap: 8px; }
+}

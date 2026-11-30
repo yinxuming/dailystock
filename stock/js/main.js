@@ -844,6 +844,10 @@ const App = (function () {
         if (tab === 'callauction' && typeof CA !== 'undefined') {
             CA.onTabActivated();
         }
+        // TODO52：涨停聚焦tab激活时通知模块（首次进入懒加载数据）
+        if (tab === 'ztfocus' && typeof ZTFocus !== 'undefined') {
+            ZTFocus.onTabActivated();
+        }
         // 记住最后一次选中的tab
         try {
             localStorage.setItem(ACTIVE_TAB_KEY, tab);
@@ -930,7 +934,7 @@ const App = (function () {
      * @returns {{page: string, sub: string|null, date: string|null}}
      */
     function parseRoute() {
-        const validTabs = ['market', 'fupan', 'callauction', 'watchlist', 'settings'];
+        const validTabs = ['market', 'fupan', 'callauction', 'ztfocus', 'watchlist', 'settings'];
         const params = new URLSearchParams(window.location.search);
 
         let page = params.get('page');
@@ -970,7 +974,7 @@ const App = (function () {
      */
     function initTabs() {
         const route = parseRoute();
-        const validTabs = ['market', 'fupan', 'callauction', 'watchlist', 'settings'];
+        const validTabs = ['market', 'fupan', 'callauction', 'ztfocus', 'watchlist', 'settings'];
 
         let saved = 'market';
         if (route.page && validTabs.includes(route.page)) {
@@ -1061,12 +1065,12 @@ const App = (function () {
 
         // 接收统一外壳的导航消息：
         // {type:'dailystock:navigate', page, sub?}
-        //   page: market|fupan|watchlist|settings
+        //   page: market|fupan|callauction|ztfocus|watchlist|settings
         //   sub:  可选二级子tab（market: all/focus; fupan: market/sectors/zt/score; settings: monitor/cache/proxy）
         window.addEventListener('message', (event) => {
             const data = event.data;
             if (data && data.type === 'dailystock:navigate' &&
-                ['market', 'fupan', 'callauction', 'watchlist', 'settings'].includes(data.page)) {
+                ['market', 'fupan', 'callauction', 'ztfocus', 'watchlist', 'settings'].includes(data.page)) {
                 switchTab(data.page);
                 // runtime 子tab跳转：fupan 在已激活后通过模块自身 API 切
                 if (data.sub) {

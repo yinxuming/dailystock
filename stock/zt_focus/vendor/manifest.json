@@ -1,0 +1,126 @@
+{
+  "source": "https://data.10jqka.com.cn/datacenterph/limitup/limtupInfo.html#/limtupStrength",
+  "capturedAt": "2026-11-30",
+  "assets": [
+    {
+      "file": "limtupInfo.html",
+      "url": "https://data.10jqka.com.cn/datacenterph/limitup/limtupInfo.html",
+      "bytes": 7360
+    },
+    {
+      "file": "chameleon.1.13.min.js",
+      "url": "https://s.thsi.cn/js/chameleon/chameleon.1.13.min.1796015.js",
+      "bytes": 63500
+    },
+    {
+      "file": "f10-polyfill.js",
+      "url": "https://s.thsi.cn/cb?cd/website-thsc-f10-utils/1.4.29/f10-polyfill.js",
+      "bytes": 8690
+    },
+    {
+      "file": "ths-theme.min.css",
+      "url": "https://s.thsi.cn/cb?sns/lib/front/thsc-theme/ths-theme.min.css",
+      "bytes": 4137
+    },
+    {
+      "file": "vue-router-axios.js",
+      "url": "https://s.thsi.cn/cb?webprivate/lib/;vue.min.js;vue-router.min.js;axios.min.js",
+      "bytes": 122771
+    },
+    {
+      "file": "rem.min.js",
+      "url": "https://s.thsi.cn/cb?js/basic/common/rem.min.js",
+      "bytes": 427
+    },
+    {
+      "file": "common.js",
+      "url": "https://s.thsi.cn/cb?;js/m/v2.12/common/;webHQ.js;bridge.js;user.js;basic.js;cookie.js",
+      "bytes": 7816
+    },
+    {
+      "file": "monitor.min.js",
+      "url": "https://s.thsi.cn/js/common/monitor/1.0/monitor.min.js",
+      "bytes": 21660
+    },
+    {
+      "file": "thsc-f10-utils.js",
+      "url": "https://s.thsi.cn/cb?cd/website-thsc-f10-utils/1.4.29/thsc-f10-utils.js",
+      "bytes": 39276
+    },
+    {
+      "file": "d3_charts.simple.js",
+      "url": "https://s.thsi.cn/js/datav/charts/0.4.27/d3_charts.simple.js",
+      "bytes": 297342
+    },
+    {
+      "file": "chunk-vendors.css",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/css/chunk-vendors.cf30b8cd.css",
+      "bytes": 138559
+    },
+    {
+      "file": "limtupInfo.css",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/css/limtupInfo.7418f4de.css",
+      "bytes": 43673
+    },
+    {
+      "file": "chunk-vendors.js",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/js/chunk-vendors.48aee008.js",
+      "bytes": 538664
+    },
+    {
+      "file": "limtupInfo.js",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/js/limtupInfo.b3ddaa92.js",
+      "bytes": 113160
+    },
+    {
+      "file": "BestTureye.css",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/css/BestTureye.923773e1.css",
+      "bytes": 38566
+    },
+    {
+      "file": "LinkBoardLadder.css",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/css/LinkBoardLadder.c11a061a.css",
+      "bytes": 4499
+    },
+    {
+      "file": "BestTureye.js",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/js/BestTureye.63bea248.js",
+      "bytes": 26235
+    },
+    {
+      "file": "LinkBoardLadder.js",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/js/LinkBoardLadder.d184ea12.js",
+      "bytes": 16859
+    },
+    {
+      "file": "icon_list_open2.svg",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/img/icon_list_open2.bc2b650d.svg",
+      "bytes": 1007
+    },
+    {
+      "file": "card_bg@3x.png",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/img/card%20bg@3x.574037eb.png",
+      "bytes": 12943
+    },
+    {
+      "file": "card_bg_green@2x.png",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/img/card_bg_green@2x.6f1809eb.png",
+      "bytes": 9892
+    },
+    {
+      "file": "empty@2x.png",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/img/%E6%9A%82%E6%97%A0%E6%95%B0%E6%8D%AE@2x.9ae6920c.png",
+      "bytes": 4358
+    },
+    {
+      "file": "icon_left.svg",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/img/icon_left.dce9010f.svg",
+      "bytes": 1234
+    },
+    {
+      "file": "icon_right.svg",
+      "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/img/icon_right.3281707b.svg",
+      "bytes": 1148
+    }
+  ]
+}
