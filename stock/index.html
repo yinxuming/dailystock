@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>股票严重异动监控系统</title>
-    <link rel="stylesheet" href="css/style.css?v=31">
+    <link rel="stylesheet" href="css/style.css?v=32">
     <link rel="stylesheet" href="call_auction/ca.css?v=2">
 </head>
 <body>
@@ -116,13 +116,13 @@
                         <span id="fpMeta" class="data-date"></span>
                         <select id="fpDatePicker" class="date-picker" title="选择交易日"></select>
                         <!-- TODO51：数据源选择（GitHub 静态缓存 / 同花顺实时直连），切换后记住 -->
-                        <label class="fp-source-label" title="GitHub缓存=静态JSON；实时直连=盘中通过代理直连同花顺接口（不依赖GitHub Actions额度）">数据源
-                            <select id="fpDataSource" class="date-picker">
+                        <label class="fp-source-label" title="GitHub缓存=GitHub Pages 上的静态JSON（Actions没额度时会停在最后一个采集日）；实时直连=通过代理直连同花顺接口，可选择缓存缺失的交易日，盘中按间隔自动刷新（需先在设置页配置代理）">数据源
+                            <select id="fpDataSource" class="date-picker" title="切换数据源（选择会记住）。实时直连需要已配置可用的网络代理">
                                 <option value="github">GitHub缓存</option>
                                 <option value="realtime">实时直连</option>
                             </select>
                         </label>
-                        <button id="btnFpLiveCollect" class="btn" title="实时采集当前交易日数据，并生成同步Issue（协作者加标签后自动回写GitHub缓存）">实时采集</button>
+                        <button id="btnFpLiveCollect" class="btn" title="实时采集当前选中交易日的数据：直连同花顺接口取数并本机缓存；收盘后数据定型时可直接写入公开仓库缓存（需配置 GitHub Token，不消耗 Actions 额度）">实时采集</button>
                         <button id="btnFpRefresh" class="btn btn-primary" title="强制刷新当前交易日数据">刷新</button>
                         <button id="btnFpCollect" class="btn btn-accent" title="触发GitHub私有仓库定时任务采集（非实时直连；消耗Actions额度）">触发GitHub采集</button>
                     </div>
@@ -398,18 +398,18 @@
     <script src="js/renderer.js?v=33"></script>
     <script src="js/wl_group.js?v=3"></script>
     <script src="js/watchlist.js?v=7"></script>
-    <script src="js/fupan_realtime.js?v=1"></script>
-    <script src="js/fupan_data.js?v=2"></script>
+    <script src="js/fupan_realtime.js?v=2"></script>
+    <script src="js/fupan_data.js?v=3"></script>
     <script src="js/fupan_scoring.js?v=4"></script>
     <script src="js/fupan_charts.js?v=3"></script>
-    <script src="js/fupan_render.js?v=16"></script>
-    <script src="js/gh_dispatch.js?v=1"></script>
-    <script src="js/fupan.js?v=6"></script>
+    <script src="js/fupan_render.js?v=17"></script>
+    <script src="js/gh_dispatch.js?v=2"></script>
+    <script src="js/fupan.js?v=7"></script>
     <script src="call_auction/ca_data.js?v=2"></script>
     <script src="call_auction/ca_rating.js?v=2"></script>
     <script src="call_auction/ca_scheme.js?v=1"></script>
     <script src="call_auction/ca_render.js?v=2"></script>
     <script src="call_auction/ca.js?v=3"></script>
-    <script src="js/main.js?v=29"></script>
+    <script src="js/main.js?v=30"></script>
 </body>
 </html>

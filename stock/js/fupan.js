@@ -131,9 +131,17 @@ const Fupan = (function () {
      */
     function updateMeta(day) {
         const metaEl = document.getElementById('fpMeta');
-        if (metaEl) {
-            metaEl.textContent = `数据日期 ${day.date} · 生成于 ${day.generatedAt || '--'}`;
+        if (!metaEl) return;
+        let src;
+        if (day.__realtime) {
+            // 实时直连：显示取数时刻，让用户一眼看出数据不是 GitHub 缓存
+            const t = day.realtimeAt ? new Date(day.realtimeAt) : null;
+            const hhmmss = t ? [t.getHours(), t.getMinutes(), t.getSeconds()].map(n => String(n).padStart(2, '0')).join(':') : '--';
+            src = '实时直连 ' + hhmmss + (day.partial ? '（仅三池，无指数/板块/评分）' : '');
+        } else {
+            src = 'GitHub缓存 · 生成于 ' + (day.generatedAt || '--');
         }
+        metaEl.textContent = `数据日期 ${day.date} · ${src}`;
     }
 
     // ===== 初始化日期选择器 =====
@@ -142,6 +150,26 @@ const Fupan = (function () {
      * 初始化日期下拉（可选项=summary可用交易日，倒序最新在前）
      * @param {string} [preferred] 优先选中的日期（URL date参数预置 > 默认最新）
      */
+    /**
+     * 实时模式下日期下拉需要补的交易日：GitHub 最后一个缓存日之后到今天（含），
+     * 去掉周末；交易日历已加载时同时去掉节假日。这些日期切过去会走实时直连。
+     * @param {string[]} dates summary 已有的交易日（升序）
+     * @returns {Promise<string[]>} 需要补的日期（升序）
+     */
+    async function realtimeExtraDates(dates) {
+        const today = StockAPI.todayStr();
+        const last = dates.length ? dates[dates.length - 1] : null;
+        if (last === today) return [];
+        let isTradingDay = null;
+        try {
+            if (typeof TradingCalendar !== 'undefined' && TradingCalendar.isTradingDay) {
+                await TradingCalendar.ensureHolidaysLoaded();
+                isTradingDay = d => TradingCalendar.isTradingDay(d);
+            }
+        } catch (e) { /* 日历不可用则只按周末过滤 */ }
+        return FupanRealtime.missingTradingDates(last, today, isTradingDay || undefined);
+    }
+
     async function initDatePicker(preferred) {
         let dates = [];
         try {
@@ -149,9 +177,10 @@ const Fupan = (function () {
         } catch (e) {
             console.warn('summary 不可用:', e.message);
         }
-        // TODO51：GitHub 缓存完全缺失时，实时模式用今日兜底，允许点「实时采集」生成缓存
-        if (FupanData.isRealtimeMode() && !dates.includes(StockAPI.todayStr())) {
-            dates.push(StockAPI.todayStr());
+        dates = dates.slice().sort();
+        // TODO51：实时模式把 GitHub 缓存之后的交易日补进下拉（Actions 没额度期间也能选到最近的交易日）
+        if (typeof FupanRealtime !== 'undefined' && FupanData.isRealtimeMode()) {
+            (await realtimeExtraDates(dates)).forEach(d => { if (!dates.includes(d)) dates.push(d); });
             dates.sort();
         }
         if (!dates.length) {
@@ -232,10 +261,11 @@ const Fupan = (function () {
         try {
             // 1. 强制重拉 summary（同时更新内存+当日缓存），新采集交易日才会进入下拉
             await FupanData.getSummary(true);
-            // 2. 重建日期下拉，选中最新交易日
-            await initDatePicker();
-            const latest = await FupanData.getLatestDate();
-            if (latest) await loadDate(latest, true);  // force 强制重拉当日day缓存
+            // 2. 重建日期下拉：保持用户当前选中的日期（选中它仍然有效时），否则取最新交易日
+            const keep = currentDate || datePicker.value;
+            const target = await initDatePicker(keep);
+            if (target) await loadDate(target, true);  // force 强制重拉当日day缓存
+            else showError('暂无可用的复盘日期');
         } catch (e) {
             showError('刷新失败: ' + e.message);
         }
@@ -314,39 +344,88 @@ const Fupan = (function () {
     }
 
     /**
-     * 实时采集当前交易日数据并生成同步 Issue，协作者加标签后自动回写公开仓库缓存。
-     * 适用于 GitHub 额度耗尽导致缓存缺失/过时的场景；无需 Actions 额度取数。
+     * 实时采集当前选中交易日的数据，并直接回写公开仓库缓存（TODO51.1.2）。
+     * 主流程：直连同花顺接口取数并本机缓存 → 经确认后用 GitHub Contents API 提交
+     *   stock/data/fupan/days/YYYYMMDD.json 与 summary.json 到公开仓库 → 触发 Pages 部署。
+     * 全程不依赖 GitHub Actions 额度（取数走代理，提交走 PAT）。
+     * 仅"数据已定型"才允许回写：当日需 15:00 收盘后；盘中只更新本机不回写。
      */
     async function handleLiveCollect() {
         const date = datePicker.value || currentDate || StockAPI.todayStr();
         const btn = document.getElementById('btnFpLiveCollect');
-        if (btn) { btn.disabled = true; btn.textContent = '采集中...'; }
+        const setBtn = (on) => {
+            if (btn) { btn.disabled = on; btn.textContent = on ? '处理中...' : '实时采集'; }
+        };
+        const dow = new Date(date + 'T00:00:00').getDay();
+        if (dow === 0 || dow === 6) {
+            alert(date + ' 是周末，非交易日，无复盘数据。');
+            return;
+        }
+        setBtn(true);
         hideError();
         try {
             const day = await FupanData.collectRealtime(date, true);
             if (!day || !Array.isArray(day.ztpool) || !day.ztpool.length) {
-                alert('实时接口未取到当日涨停数据，可能非交易日或该日期无数据，未生成同步请求。');
+                alert('实时接口未取到 ' + date + ' 的涨停数据，可能是不含 ST 等的极端行情或非交易日（节假日），未回写缓存。');
                 return;
             }
-            // reason_info 为 AI 长文本，不进入 GitHub 缓存（TODO51.2.3）
+            await loadDate(date, true);
+            // 数据定型才可回写：当日须 15:00 收盘后
+            if (date === StockAPI.todayStr() && new Date().getHours() < 15) {
+                alert('已实时采集 ' + date + ' 并缓存在本机（盘中数据仍在变化，未回写 GitHub 缓存）。\n'
+                    + '收盘后（15:00）再点「实时采集」即可写入公开仓库缓存。');
+                return;
+            }
+            const partial = !!day.partial;
+            if (!confirm(
+                '将把 ' + date + ' 的复盘数据写入公开仓库 ' + GhDispatch.PUBLIC_REPO + ' 并触发 Pages 部署？\n\n'
+                + '· 涨停 ' + day.ztpool.length + ' 只 / 跌停 ' + day.dtpool.length + ' 只 / 炸板 ' + day.zbpool.length + ' 只\n'
+                + (partial
+                    ? '· 注意：该日 GitHub 无缓存，写入的只有三池数据（涨跌停池、同花顺概念/涨停原因、分时预览），'
+                      + '大盘指数、板块轮动、评分预测为空。\n'
+                      + '  如需完整数据，待 Actions 额度恢复后用「触发GitHub采集」重采该日。\n'
+                    : '· 该日 GitHub 已有缓存，仅在原数据上补充同花顺字段。\n')
+                + '· reason_info（AI 长文本）与分时数组不会写入，只在点击时实时拉取。')) {
+                return;
+            }
+            // reason_info 为 AI 长文本、time_preview 体积大：均不进入 GitHub 缓存（TODO51.2.3）
             const payload = FupanRealtime.stripVolatile(day);
-            const body = '## 复盘缓存实时采集同步请求（TODO51）\n\n'
-                + '由复盘页「实时采集」按钮直连同花顺接口生成，请协作者添加 `sync-fupan-cache` 标签自动回写公开仓库缓存。\n\n'
-                + '```json\n' + JSON.stringify(payload) + '\n```\n';
-            const url = 'https://github.com/yinxuming/dailystock/issues/new?'
-                + 'title=' + encodeURIComponent('[复盘缓存同步] ' + day.date)
-                + '&body=' + encodeURIComponent(body)
-                + '&labels=' + encodeURIComponent('sync-fupan-cache');
-            window.open(url, '_blank');
-            alert('已实时采集 ' + day.date + ' 并缓存在本机。\n'
-                + '已打开 GitHub Issue 页面：提交后由协作者添加 sync-fupan-cache 标签，'
-                + '工作流将自动回写公开仓库缓存。');
-            await loadDate(date, false);
+            const json = JSON.stringify(payload);
+            const repo = GhDispatch.PUBLIC_REPO;
+            const dayPath = 'stock/data/fupan/days/' + date.replace(/-/g, '') + '.json';
+            const dayRes = await GhDispatch.commitFile(repo, dayPath, () => json,
+                'data: sync fupan cache ' + date + ' (realtime direct)');
+            if (!dayRes.ok) {
+                GhDispatch.notifyError(dayRes, '可到 GitHub 仓库 ' + repo + ' 手动提交 ' + dayPath + '。');
+                return;
+            }
+            // summary.json：并入/替换该日条目（口径与私有仓库 update_summary 一致），保持近 60 个交易日
+            const entry = FupanData.buildSummaryEntry(payload);
+            const sumRes = await GhDispatch.commitFile(repo, 'stock/data/fupan/summary.json', cur => {
+                let sum = null;
+                try { sum = cur ? JSON.parse(cur) : null; } catch (e) { sum = null; }
+                const days = (sum && Array.isArray(sum.days) ? sum.days : []).filter(d => !d || d.date !== entry.date);
+                days.push(entry);
+                days.sort((a, b) => (a.date < b.date ? -1 : 1));
+                return JSON.stringify({ generatedAt: FupanRealtime.nowStr(), days: days.slice(-60) });
+            }, 'data: update fupan summary ' + date + ' (realtime direct)');
+            if (!sumRes.ok) {
+                GhDispatch.notifyError(sumRes, '当日数据已写入，但 summary.json 未更新（日期下拉可能缺该日）。');
+                return;
+            }
+            FupanData.upsertSummaryEntry(entry);
+            // 触发公开仓库 Pages 部署（失败不清 Token：那只是部署权限问题，提交是成功的）
+            const dep = await GhDispatch.trigger('deploy.yml', {}, { repo: repo, keepToken: true });
+            alert('已把 ' + date + ' 写入公开仓库缓存。\n'
+                + (dep.ok
+                    ? '已触发 Pages 部署，约 1~2 分钟后所有用户都能在 GitHub缓存 模式下看到该日。'
+                    : '但 Pages 部署触发失败（' + (dep.message || ('HTTP ' + dep.status)) + '），'
+                      + '请到公开仓库 Actions 手动运行 deploy.yml。'));
         } catch (e) {
             console.error('实时采集失败:', e);
             showError('实时采集失败: ' + e.message + '（请检查代理配置）');
         } finally {
-            if (btn) { btn.disabled = false; btn.textContent = '实时采集'; }
+            setBtn(false);
         }
     }
 

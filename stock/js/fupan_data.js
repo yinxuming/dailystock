@@ -149,33 +149,126 @@ const FupanData = (function () {
     }
 
     /**
+     * 单日数据落盘：历史日永久缓存（localStorage），当日走当日缓存
+     * @param {string} dateStr YYYY-MM-DD
+     * @param {Object} data 单日数据
+     */
+    function persistDay(dateStr, data) {
+        const compact = toCompact(dateStr);
+        if (dateStr < StockAPI.todayStr()) {
+            try {
+                localStorage.setItem(DAY_CACHE_PREFIX + compact, JSON.stringify(data));
+            } catch (e) {
+                // 存储满时清理全部复盘日缓存后重试一次
+                cleanAllDayCache();
+                try { localStorage.setItem(DAY_CACHE_PREFIX + compact, JSON.stringify(data)); } catch (e2) { /* 放弃落盘，仅内存缓存 */ }
+            }
+        } else {
+            StockAPI.setDailyCache(DAY_CACHE_PREFIX + compact, data);
+        }
+    }
+
+    /** 本机已有的单日缓存（内存 → 历史日永久缓存 → 当日缓存），无则 null */
+    function cachedDay(dateStr) {
+        if (dayCache.has(dateStr)) return dayCache.get(dateStr);
+        const compact = toCompact(dateStr);
+        try {
+            if (dateStr < StockAPI.todayStr()) {
+                const raw = localStorage.getItem(DAY_CACHE_PREFIX + compact);
+                return raw ? JSON.parse(raw) : null;
+            }
+            return StockAPI.getDailyCache(DAY_CACHE_PREFIX + compact) || null;
+        } catch (e) { return null; }
+    }
+
+    /**
+     * 该日是否确定不在 GitHub 缓存里（summary 已加载且 days 不含该日）
+     * summary 未加载时返回 false（未知，按原流程先试静态文件）
+     */
+    function isMissingOnGithub(dateStr) {
+        return !!(summaryCache && Array.isArray(summaryCache.days)
+            && !summaryCache.days.some(d => d.date === dateStr));
+    }
+
+    /** 生成 summary 单日条目（口径与私有仓库 update_summary 一致） */
+    function buildSummaryEntry(day) {
+        return FupanRealtime.buildSummaryEntry(day);
+    }
+
+    /**
+     * 把单日条目并入本机 summary 缓存（回写公开仓库后，Pages 部署完成前也能在日期下拉看到）
+     * @param {Object} entry buildSummaryEntry 的返回值
+     */
+    function upsertSummaryEntry(entry) {
+        if (!entry || !entry.date) return;
+        if (!summaryCache || !Array.isArray(summaryCache.days)) {
+            summaryCache = { generatedAt: FupanRealtime.nowStr(), days: [] };
+        }
+        const days = summaryCache.days.filter(d => d.date !== entry.date);
+        days.push(entry);
+        days.sort((a, b) => (a.date < b.date ? -1 : 1));
+        summaryCache = { generatedAt: FupanRealtime.nowStr(), days };
+        StockAPI.setDailyCache(SUMMARY_CACHE_KEY, summaryCache);
+    }
+
+    /**
      * 实时拉取指定交易日数据：同花顺 4 接口 → 与 GitHub 缓存合并 → 本机缓存
-     * 历史日/非交易时段也可手动调用（用于"实时采集并回写缓存"按钮）；
-     * 不改动 GitHub 缓存，需由用户通过 Issue 审批后回写。
+     * - 当日：当日缓存 + 按间隔节流（盘中会变化）
+     * - 历史日：收盘后数据已定型，本机永久缓存，命中后不再请求
+     * 不改动 GitHub 缓存（回写由 Fupan 的「实时采集」流程完成）。
      * @param {string} dateStr YYYY-MM-DD
      * @param {boolean} [force=true] 忽略刷新节流
+     * @param {{noBase?: boolean}} [opts] noBase=已知 GitHub 无该日缓存，跳过静态文件探测
      */
-    async function collectRealtime(dateStr, force = true) {
+    async function collectRealtime(dateStr, force = true, opts = {}) {
         const compact = toCompact(dateStr);
+        const history = dateStr < StockAPI.todayStr();
         if (!force) {
             const fresh = realtimeFresh(compact);
-            if (fresh) return fresh;
+            if (fresh) { dayCache.set(dateStr, fresh); return fresh; }
+            if (history) {
+                const cached = cachedDay(dateStr);
+                if (cached) { dayCache.set(dateStr, cached); return cached; }
+            }
         }
         const inKey = 'rt:' + compact;
         if (inFlight.has(inKey)) return inFlight.get(inKey);
         const task = (async () => {
-            // 基准数据优先用本机已有 day（保留评分/龙虎榜/行业等不可实时刷新的字段）
-            let base = dayCache.get(dateStr) || null;
-            if (!base) {
+            // 基准数据：调用方显式传入 > 本机已有 day（保留评分/龙虎榜/行业等不可实时刷新的字段）
+            let base = (opts && opts.base) || cachedDay(dateStr) || null;
+            if (!base && !(opts && opts.noBase)) {
                 try { base = await loadStaticDay(dateStr); } catch (e) { base = null; }
             }
-            const day = await FupanRealtime.fetchRealtimeDay(compact, base, (url) => StockAPI.request(url));
+            const day = await FupanRealtime.fetchRealtimeDay(
+                compact, base, (url) => StockAPI.request(url), { enrichOnly: !!(opts && opts.enrichOnly) });
             dayCache.set(dateStr, day);
-            saveRealtime(compact, day);
+            if (history) persistDay(dateStr, day);
+            else saveRealtime(compact, day);
             return day;
         })();
         inFlight.set(inKey, task);
         try { return await task; } finally { inFlight.delete(inKey); }
+    }
+
+    // 同花顺字段增强失败过的日期（会话内不再重试，避免反复打接口）
+    const enrichFailed = new Set();
+
+    /**
+     * 实时模式下浏览 GitHub 已有缓存的日子：只补同花顺字段（概念/涨停原因/近一年封板率/分时预览），
+     * 三池、统计、评分原样保留。每个日期只请求一次（历史日结果本机永久缓存）。
+     * @param {string} dateStr YYYY-MM-DD
+     * @param {Object} data GitHub 缓存的 day
+     * @returns {Promise<Object>} 增强后的 day；失败时原样返回（原逻辑兜底）
+     */
+    async function enrichIfNeeded(dateStr, data) {
+        if (!data || data.thsEnriched || enrichFailed.has(dateStr)) return data;
+        try {
+            return await collectRealtime(dateStr, true, { base: data, noBase: true, enrichOnly: true });
+        } catch (e) {
+            enrichFailed.add(dateStr);
+            console.warn('同花顺字段增强失败，按 GitHub 缓存原样展示:', dateStr, e.message);
+            return data;
+        }
     }
 
     /** 清除实时节流，下次强制重拉（手动刷新按钮用） */
@@ -269,15 +362,11 @@ const FupanData = (function () {
      */
     async function getDay(dateStr, force = false) {
         const compact = toCompact(dateStr);
+        const rt = typeof FupanRealtime !== 'undefined' && isRealtimeMode();
+
         // TODO51：实时模式 + 交易日盘中 + 今天 → 实时刷新（按间隔节流；失败回落静态缓存）
-        const liveNow = isRealtimeMode() && dateStr === StockAPI.todayStr()
-            && typeof FupanRealtime !== 'undefined' && FupanRealtime.isTradingWindow();
+        const liveNow = rt && dateStr === StockAPI.todayStr() && FupanRealtime.isTradingWindow();
         if (liveNow) {
-            const fresh = force ? null : realtimeFresh(compact);
-            if (fresh) {
-                dayCache.set(dateStr, fresh);
-                return fresh;
-            }
             try {
                 return await collectRealtime(dateStr, force);
             } catch (e) {
@@ -285,23 +374,23 @@ const FupanData = (function () {
             }
         }
 
-        if (!force && dayCache.has(dateStr)) return dayCache.get(dateStr);
-
-        // 内存无缓存时，先查localStorage
-        if (!force) {
-            let cached = null;
-            if (isHistoryDate(dateStr)) {
-                // 历史数据不变，永久缓存
-                try {
-                    const raw = localStorage.getItem(DAY_CACHE_PREFIX + compact);
-                    cached = raw ? JSON.parse(raw) : null;
-                } catch (e) { cached = null; }
-            } else {
-                cached = StockAPI.getDailyCache(DAY_CACHE_PREFIX + compact);
+        // 实时模式 + 该日确定不在 GitHub 缓存（如 Actions 额度耗尽期间的交易日）：
+        // 直接走实时直连（同花顺接口支持历史日期），历史日结果永久本机缓存，不再请求
+        if (rt && !liveNow && isMissingOnGithub(dateStr)) {
+            try {
+                return await collectRealtime(dateStr, force, { noBase: true });
+            } catch (e) {
+                console.warn('实时直连失败:', e.message);
+                throw new Error(dateStr + ' 无 GitHub 缓存，实时直连也失败（' + e.message + '）。请检查代理配置后刷新');
             }
+        }
+
+        // 本机缓存（内存 / 历史日永久缓存 / 当日缓存）
+        if (!force) {
+            const cached = cachedDay(dateStr);
             if (cached) {
                 dayCache.set(dateStr, cached);
-                return cached;
+                return rt ? enrichIfNeeded(dateStr, cached) : cached;
             }
         }
 
@@ -310,21 +399,17 @@ const FupanData = (function () {
 
         const task = (async () => {
             try {
-                const data = await loadStaticDay(dateStr);
-                dayCache.set(dateStr, data);
-                // 落盘缓存
-                if (isHistoryDate(dateStr)) {
-                    try {
-                        localStorage.setItem(DAY_CACHE_PREFIX + compact, JSON.stringify(data));
-                    } catch (e) {
-                        // 存储满时清理全部复盘日缓存后重试一次
-                        cleanAllDayCache();
-                        try { localStorage.setItem(DAY_CACHE_PREFIX + compact, JSON.stringify(data)); } catch (e2) { /* 放弃落盘，仅内存缓存 */ }
-                    }
-                } else {
-                    StockAPI.setDailyCache(DAY_CACHE_PREFIX + compact, data);
+                let data = null;
+                try {
+                    data = await loadStaticDay(dateStr);
+                } catch (e) {
+                    // 实时模式：GitHub 没有该日缓存 → 用实时直连兜底（收盘后数据同样完整可缓存）
+                    if (!rt) throw e;
+                    data = await collectRealtime(dateStr, true, { noBase: true });
                 }
-                return data;
+                dayCache.set(dateStr, data);
+                persistDay(dateStr, data);
+                return rt ? enrichIfNeeded(dateStr, data) : data;
             } finally {
                 inFlight.delete(dateStr);
             }
@@ -545,6 +630,10 @@ const FupanData = (function () {
         setRealtimeInterval,
         collectRealtime,
         clearRealtimeThrottle,
-        getStockDetail
+        getStockDetail,
+        // summary / 日期辅助（回写缓存、实时模式补日期）
+        isMissingOnGithub,
+        buildSummaryEntry,
+        upsertSummaryEntry
     };
 })();

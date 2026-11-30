@@ -3721,16 +3721,47 @@ tr.fp-cat-selected td.fp-cat-name {
     color: #64748b;
 }
 
-.fp-spark-cell {
+/* TODO51.2.4：分时预览列默认隐藏，行左滑（tr.fp-preview-open）时才在"代码"与"现价"之间展现；
+   表头该列随之显示以保证列对齐（display:none 的单元格不参与表格列布局） */
+table.fp-pool-table th.fp-preview-col,
+table.fp-pool-table td.fp-preview-col {
+    display: none;
+}
+
+table.fp-pool-table.fp-preview-on th.fp-preview-col,
+table.fp-pool-table tr.fp-preview-open td.fp-preview-col {
+    display: table-cell;
+}
+
+table.fp-pool-table td.fp-preview-col {
+    min-width: 240px;
     cursor: pointer;
-    min-width: 96px;
+    background: #111a2e;
+}
+
+.fp-zt-list.fp-row-dragging,
+.fp-zt-list.fp-row-dragging * {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    cursor: grabbing;
+}
+
+/* 名称/代码列是行左滑的"手势区"：横向触摸交给手势识别（其余列仍由容器横向滚动） */
+table.fp-pool-table td.col-name,
+table.fp-pool-table td.col-code {
+    touch-action: pan-y;
 }
 
 .fp-spark {
     display: block;
-    width: 96px;
-    height: 26px;
+    width: 240px;
+    height: 56px;
     overflow: visible;
+}
+
+td.fp-preview-col .fp-spark-line {
+    stroke: #ef4444;
+    stroke-width: 1.2;
 }
 
 .fp-spark-line {
@@ -3749,6 +3780,8 @@ tr.fp-cat-selected td.fp-cat-name {
 
 .fp-spark-none {
     color: #94a3b8;
+    display: block;
+    text-align: center;
 }
 
 .fp-reason-cell {
@@ -3801,19 +3834,6 @@ tr.fp-cat-selected td.fp-cat-name {
     font-size: 13px;
     color: #475569;
     margin: 8px 0 10px;
-}
-
-.fp-detail-chart {
-    width: 100%;
-    overflow-x: auto;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    padding: 6px;
-}
-
-.fp-detail-chart .fp-spark {
-    width: 100%;
-    height: 220px;
 }
 
 .fp-reason-info {
