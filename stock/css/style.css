@@ -3713,6 +3713,25 @@ tr.fp-cat-selected td.fp-cat-name {
 }
 
 /* ===== TODO51：复盘实时直连 / 分时预览 / 涨停原因弹窗 ===== */
+/* TODO51 review：涨跌停池列数多（20+列），桌面端也必须按内容宽度撑开并在容器内横滚，
+   不能用 .stock-table 的 table-layout:fixed 把每列压成省略号 */
+.fp-zt-list {
+    max-width: 100%;
+}
+
+table.fp-pool-table {
+    table-layout: auto;
+    min-width: max-content;
+    width: max-content;
+}
+
+table.fp-pool-table th,
+table.fp-pool-table td {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .fp-source-label {
     display: inline-flex;
     align-items: center;

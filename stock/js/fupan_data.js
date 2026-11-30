@@ -285,10 +285,13 @@ const FupanData = (function () {
     async function getStockDetail(dateStr, code) {
         const day = dayCache.get(dateStr);
         const stock = day && (day.ztpool || []).find(s => String(s.code) === String(code));
-        if (stock && stock.timePreview && stock.reasonInfo !== undefined) {
+        const knownType = (stock && stock.reasonType) || '';
+        // 空字符串 reasonInfo 不代表"已取过"：同花顺最强风口可能没返回，需要重试
+        if (stock && stock.timePreview && stock.reasonInfo) {
             return { timePreview: stock.timePreview, reasonType: stock.reasonType, reasonInfo: stock.reasonInfo, sealRateYear: stock.sealRateYear };
         }
         const detail = await FupanRealtime.fetchStockDetail(code, toCompact(dateStr), (url) => StockAPI.request(url));
+        if (!detail.reasonType && knownType) detail.reasonType = knownType;
         if (stock) Object.assign(stock, detail);
         return detail;
     }

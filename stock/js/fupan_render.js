@@ -1068,10 +1068,15 @@ const FupanRenderer = (function () {
      */
     function catBarTable(day) {
         const stats = buildCatStats(day);
-        const total = { zt: 0, dt: 0, zb: 0 };
+        // TODO51 review：「全部」必须是三池去重后的真实股票数；一只股票可属多个同花顺概念，
+        // 累加各概念的计数会重复（截图中 68 只涨停被算成 240）。各概念行仍显示各自命中数。
+        const total = {
+            zt: (day.ztpool || []).length,
+            dt: (day.dtpool || []).length,
+            zb: (day.zbpool || []).length
+        };
         const inds = [];
         stats.forEach((v, k) => {
-            total.zt += v.zt; total.dt += v.dt; total.zb += v.zb;
             if (v.zt || v.dt || v.zb) inds.push({ name: k, ...v });
         });
         inds.sort((a, b) => b.zt - a.zt || b.dt - a.dt || b.zb - a.zb || a.name.localeCompare(b.name, 'zh-CN'));
@@ -1193,6 +1198,12 @@ const FupanRenderer = (function () {
         // 复选框列（fp-pool-check-th）不放齿轮；池切换列数变化时apply自动适配）
         const poolTable = listEl.querySelector('table.stock-table');
         if (poolTable) {
+            // TODO51 review：列多需要横滚，被 ellipsis 截断的单元格 hover 显示完整文本
+            poolTable.querySelectorAll('tbody td').forEach(td => {
+                if (td.hasAttribute('title') || td.querySelector('input')) return;
+                const txt = (td.textContent || '').trim();
+                if (txt) td.title = txt;
+            });
             TableColSettings.apply(poolTable, {
                 key: 'fp_pool_' + pool,
                 // 分时预览列由"行左滑"控制显隐，锁定以免列设置面板的显隐开关与之冲突
@@ -1345,7 +1356,7 @@ const FupanRenderer = (function () {
      * @param {string} code 股票代码
      * @param {string} name 股票名称
      */
-    async function openStockDetailModal(code, name) {
+    async function openStockDetailModal(code, name, knownType) {
         closeStockDetailModal();
         const mask = document.createElement('div');
         mask.id = 'fpStockDetailModal';
@@ -1363,8 +1374,9 @@ const FupanRenderer = (function () {
             const detail = (typeof FupanData !== 'undefined' && FupanData.getStockDetail)
                 ? await FupanData.getStockDetail(ztDetailDate || StockAPI.todayStr(), code) : null;
             body.innerHTML = '<div class="fp-detail-subtitle">涨停原因：'
-                + esc((detail && detail.reasonType) || '--') + '</div>'
-                + '<div class="fp-reason-info">' + esc((detail && detail.reasonInfo) || '暂无详细原因') + '</div>';
+                + esc((detail && detail.reasonType) || knownType || '--') + '</div>'
+                + '<div class="fp-reason-info">' + esc((detail && detail.reasonInfo)
+                    || '该股最强风口接口未返回详细原因（reason_info）。请确认代理可用后重新点击重试。') + '</div>';
         } catch (e) {
             body.innerHTML = '<div class="fp-empty">详情加载失败：' + esc(e.message) + '</div>';
         }
@@ -1468,7 +1480,7 @@ const FupanRenderer = (function () {
                 return;
             }
             const reason = e.target.closest('[data-fp-detail-reason]');
-            if (reason) openStockDetailModal(reason.dataset.fpDetailReason, reason.dataset.fpDetailName);
+            if (reason) openStockDetailModal(reason.dataset.fpDetailReason, reason.dataset.fpDetailName, reason.dataset.fpDetailType);
         });
     }
 
@@ -1500,7 +1512,7 @@ const FupanRenderer = (function () {
                 <td class="fp-lb" data-v="${s.lbCount ?? ''}">${s.lbCount ?? 1}板</td>
                 <td>${esc(s.stats || '--')}</td>
                 <td>${typeBadge(s.limitType)}</td>
-                <td class="fp-reason-cell" data-fp-detail-reason="${esc(s.code)}" data-fp-detail-name="${esc(s.name)}" title="点击显示涨停原因详情">${esc(s.reasonType || '详情')}</td>
+                <td class="fp-reason-cell" data-fp-detail-reason="${esc(s.code)}" data-fp-detail-name="${esc(s.name)}" data-fp-detail-type="${esc(s.reasonType || '')}" title="点击显示涨停原因详情">${esc(s.reasonType || '详情')}</td>
                 <td data-v="${s.lhb && s.lhb.onList ? (s.lhb.netBuy || 0) : ''}"
                     title="${s.lhb && s.lhb.onList ? esc(s.lhb.interp || s.lhb.reason || '') : ''}">${lhbCell(s.lhb, s.code)}</td>
                 <td class="fp-industry" title="${esc(s.industry || '')}">${esc(s.industry || '--')}</td>

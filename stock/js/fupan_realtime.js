@@ -423,7 +423,8 @@ const FupanRealtime = (function () {
             reasonInfo: maps.reasonInfo.get(c) || '',
             sealRateYear: row.sealRateYear ?? null
         };
-        detailCache.set(key, detail);
+        // 空结果不缓存：接口偶发未返回 reason_info 时，下次点击仍可重试
+        if (detail.reasonInfo || detail.timePreview) detailCache.set(key, detail);
         return detail;
     }
 
