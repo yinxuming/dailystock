@@ -151,6 +151,19 @@ body.embedded .app-layout {
     letter-spacing: 1px;
 }
 
+/* TODO52.1：每日复盘标题与二级tab成组；窄屏只让右侧操作区换行，tab不右移 */
+.fp-header-left {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
+    flex: 0 1 auto;
+}
+
+.fp-header-left .sub-tabs {
+    flex: 0 0 auto;
+}
+
 .header-actions {
     display: flex;
     align-items: center;

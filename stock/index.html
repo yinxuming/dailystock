@@ -7,9 +7,9 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>股票严重异动监控系统</title>
-    <link rel="stylesheet" href="css/style.css?v=36">
+    <link rel="stylesheet" href="css/style.css?v=37">
     <link rel="stylesheet" href="call_auction/ca.css?v=2">
-    <link rel="stylesheet" href="zt_focus/zt.css?v=1">
+    <link rel="stylesheet" href="zt_focus/zt.css?v=2">
 </head>
 <body>
     <div class="app-layout">
@@ -106,13 +106,16 @@
             <!-- ===== 菜单2：每日复盘（四子tab：大盘/板块轮动/涨跌停/评分预测） ===== -->
             <section id="page-fupan" class="page">
                 <header class="page-header">
-                    <h2 class="page-title">每日复盘</h2>
-                    <!-- 复盘二级tab -->
-                    <div class="sub-tabs">
-                        <button class="sub-tab active" data-fp-sub="market" title="指数表现/市场概况/成交与情绪趋势">大盘</button>
-                        <button class="sub-tab" data-fp-sub="sectors" title="当日板块涨跌榜/近10日行业轮动矩阵">板块轮动</button>
-                        <button class="sub-tab" data-fp-sub="zt" title="涨停/跌停/炸板池/连板梯队/晋级率/情绪">涨跌停</button>
-                        <button class="sub-tab" data-fp-sub="score" title="Top5标的/8维评分/晋级概率">评分预测</button>
+                    <!-- 标题与二级tab必须成组：窄屏时整组保留在左侧，操作区换行，避免 tab 被 space-between 推到右侧错位 -->
+                    <div class="fp-header-left">
+                        <h2 class="page-title">每日复盘</h2>
+                        <!-- 复盘二级tab -->
+                        <div class="sub-tabs">
+                            <button class="sub-tab active" data-fp-sub="market" title="指数表现/市场概况/成交与情绪趋势">大盘</button>
+                            <button class="sub-tab" data-fp-sub="sectors" title="当日板块涨跌榜/近10日行业轮动矩阵">板块轮动</button>
+                            <button class="sub-tab" data-fp-sub="zt" title="涨停/跌停/炸板池/连板梯队/晋级率/情绪">涨跌停</button>
+                            <button class="sub-tab" data-fp-sub="score" title="Top5标的/8维评分/晋级概率">评分预测</button>
+                        </div>
                     </div>
                     <div class="header-actions">
                         <span id="fpMeta" class="data-date"></span>
@@ -415,8 +418,7 @@
     <script src="call_auction/ca_scheme.js?v=1"></script>
     <script src="call_auction/ca_render.js?v=2"></script>
     <script src="call_auction/ca.js?v=3"></script>
-    <script src="zt_focus/zt_data.js?v=1"></script>
-    <script src="zt_focus/zt_render.js?v=1"></script>
+    <script src="zt_focus/zt_render.js?v=2"></script>
     <script src="js/main.js?v=31"></script>
 </body>
 </html>

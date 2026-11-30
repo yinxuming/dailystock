@@ -1,0 +1,132 @@
+[
+  {
+    "url": "https://s.thsi.cn/js/chameleon/chameleon.1.13.min.1796008.js",
+    "file": "01_e7b44533_chameleon.js",
+    "bytes": 63500
+  },
+  {
+    "url": "https://s.thsi.cn/cb?cd/website-thsc-f10-utils/1.4.29/f10-polyfill.js",
+    "file": "02_c2ea3723_cd_website-thsc-f10-utils_1.js",
+    "bytes": 8690
+  },
+  {
+    "url": "https://s.thsi.cn/cb?js/m/v2/business/stat.js",
+    "file": "03_270b76ff_js_m_v2_business_stat.js",
+    "bytes": 5272
+  },
+  {
+    "url": "https://s.thsi.cn/js/m/v2.11/business/stat.js",
+    "file": "04_1f57a113_stat.js",
+    "bytes": 8764
+  },
+  {
+    "url": "https://s.thsi.cn/cb?sns/lib/front/thsc-theme/ths-theme.min.css",
+    "file": "05_6eb800b1_sns_lib_front_thsc-theme_ths-theme.css",
+    "bytes": 4137
+  },
+  {
+    "url": "https://s.thsi.cn/cb?webprivate/lib/;vue.min.js;vue-router.min.js;axios.min.js",
+    "file": "06_4445fee7_webprivate_lib__vue.js",
+    "bytes": 122771
+  },
+  {
+    "url": "https://s.thsi.cn/cb?js/basic/common/rem.min.js",
+    "file": "07_330c9161_js_basic_common_rem.js",
+    "bytes": 427
+  },
+  {
+    "url": "https://s.thsi.cn/cb?;js/m/v2.12/common/;webHQ.js;bridge.js;user.js;basic.js;cookie.js",
+    "file": "08_76b90d6e__js_m_v2.js",
+    "bytes": 7816
+  },
+  {
+    "url": "https://s.thsi.cn/js/common/monitor/1.0/monitor.min.js",
+    "file": "09_bee7ad86_monitor.js",
+    "bytes": 21660
+  },
+  {
+    "url": "https://s.thsi.cn/cb?cd/website-thsc-f10-utils/1.4.29/thsc-f10-utils.js",
+    "file": "10_f51f5716_cd_website-thsc-f10-utils_1.js",
+    "bytes": 39276
+  },
+  {
+    "url": "https://s.thsi.cn/js/datav/charts/0.4.27/d3_charts.simple.js",
+    "file": "11_10f1d128_d3_charts.js",
+    "bytes": 297342
+  },
+  {
+    "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/css/BestTureye.923773e1.css",
+    "file": "12_86efa853_BestTureye.css",
+    "bytes": 38566
+  },
+  {
+    "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/css/LinkBoardLadder.c11a061a.css",
+    "file": "13_c68a1b69_LinkBoardLadder.css",
+    "bytes": 4499
+  },
+  {
+    "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/js/BestTureye.63bea248.js",
+    "file": "14_805d2493_BestTureye.js",
+    "bytes": 26235
+  },
+  {
+    "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/js/LinkBoardLadder.d184ea12.js",
+    "file": "15_72f2648c_LinkBoardLadder.js",
+    "bytes": 16859
+  },
+  {
+    "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/css/chunk-vendors.cf30b8cd.css",
+    "file": "16_895e049d_chunk-vendors.css",
+    "bytes": 138559
+  },
+  {
+    "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/css/limtupInfo.7418f4de.css",
+    "file": "17_a2e962e3_limtupInfo.css",
+    "bytes": 43673
+  },
+  {
+    "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/js/chunk-vendors.48aee008.js",
+    "file": "18_34183566_chunk-vendors.js",
+    "bytes": 538664
+  },
+  {
+    "url": "https://s.thsi.cn/cd/website-datacenter-ph-limitup/limitup/js/limtupInfo.b3ddaa92.js",
+    "file": "19_cd992c57_limtupInfo.js",
+    "bytes": 113160
+  },
+  {
+    "url": "https://s.thsi.cn/cb?js/jquery-1.9.1.min.js",
+    "file": "20_f6e885f0_js_jquery-1.js",
+    "bytes": 92637
+  },
+  {
+    "url": "https://i.thsi.cn/m/fonts/THSMoneyfont-Medium.ttf",
+    "file": "21_9901316a_THSMoneyfont-Medium.ttf",
+    "bytes": 8388
+  },
+  {
+    "url": "http://i.thsi.cn/sns/circle/wapcircle/audio/icon-audio-pause.png",
+    "file": "22_19d8f545_icon-audio-pause.png",
+    "bytes": 3218
+  },
+  {
+    "url": "http://i.thsi.cn/sns/circle/wapcircle/audio/icon-audio-playing.png",
+    "file": "23_ff7c66ff_icon-audio-playing.png",
+    "bytes": 3031
+  },
+  {
+    "url": "https://i.thsi.cn/sns/circle/wapcircle/video/video-reflush.png",
+    "file": "24_752f0afa_video-reflush.png",
+    "bytes": 661
+  },
+  {
+    "url": "https://i.thsi.cn/sns/circle/wapcircle/video/video-slide-up.png",
+    "file": "25_c664ca02_video-slide-up.png",
+    "bytes": 441
+  },
+  {
+    "url": "https://i.thsi.cn/sns/circle/wapcircle/video/video-slide-down.png",
+    "file": "26_d8b60d7e_video-slide-down.png",
+    "bytes": 449
+  }
+]

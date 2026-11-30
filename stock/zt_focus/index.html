@@ -1,0 +1,137 @@
+<!DOCTYPE html><html rem-is-max-limit="true"><head><script src="vendor/zt_proxy_adapter.js"></script><meta name="viewport" content="width=device-width,maximum-scale=1,minimum-scale=1,user-scalable=no,initial-scale=1"><meta content="telephone=no" name="format-detection"><meta charset="utf-8"><title>涨停聚焦</title><title id="headTitle"></title><style>html,
+    body {
+      height: 100%;
+      background: #fff;
+      margin: 0;
+    }
+
+    body.black {
+      background: #1e1e1e;
+    }
+
+    body.black-new {
+      background: #121212 !important;
+    }</style><script type="text/javascript" src="vendor/01_e7b44533_chameleon.js"></script> <script src="vendor/02_c2ea3723_cd_website-thsc-f10-utils_1.js" crossorigin></script><script src="vendor/03_270b76ff_js_m_v2_business_stat.js" crossorigin></script><script src="vendor/04_1f57a113_stat.js" crossorigin></script><link rel="stylesheet" href="vendor/05_6eb800b1_sns_lib_front_thsc-theme_ths-theme.css"><script src="vendor/06_4445fee7_webprivate_lib__vue.js" crossorigin></script><script src="vendor/07_330c9161_js_basic_common_rem.js" crossorigin></script><script src="vendor/08_76b90d6e__js_m_v2.js" crossorigin></script><script id="monitor-script" api_key="ths_f10" src="vendor/09_bee7ad86_monitor.js" crossorigin></script><script src="vendor/10_f51f5716_cd_website-thsc-f10-utils_1.js" crossorigin></script><script src="vendor/11_10f1d128_d3_charts.js" crossorigin></script><script>function getBroker() {
+      var broker = ''
+      var ua = window.navigator.userAgent.toLocaleLowerCase()
+      if (ua.indexOf('hexin_gphone') > -1 || ua.indexOf('ihexin') > -1) {
+        if (ua.indexOf('qsid/15') > -1) {
+          broker = 'changjiang'
+        } else if (ua.indexOf('qsid/166') > -1) {
+          broker = 'shenwanhongyuan'
+        } else if (ua.indexOf('royal flush; qs') > -1) {
+          broker = 'otherQs'
+        } else if (ua.indexOf('ihexinhkus') > -1 || ua.indexOf('hkusgphone') > -1) {
+          broker = 'hkus'
+        } else if (ua.indexOf('innerversion/gz') > -1 || ua.indexOf('hexinpro') > -1) {
+          broker = 'thspro'
+        } else {
+          broker = 'ths'
+        }
+      }
+      if (ua.match(/ifind_gphone|ifind_iphone/)) {
+        broker = 'ifind'
+      }
+      return broker
+    }
+    function getUrlParamsNew(key) {
+      var href = window.location.href
+      if (href.indexOf('?') < 0 && href.indexOf('#') < 0) {
+          return false;
+      }
+      var  hrefStr = href.replace(/#/g, '&')
+      hrefStr = hrefStr.replace(/\?/g, '&')
+      var paramsObj = {}
+      hrefStr.split('&').forEach(function (i) {
+        if (i.indexOf('=') > -1) {
+          paramsObj[i.split('=')[0]] = i.split('=')[1]
+        }
+      })
+      if (key) {
+          return paramsObj[key] || false
+      } else {
+          return paramsObj
+      }
+    }
+    if (!getBroker() && getUrlParamsNew('isClient') === 'ths') {
+      var head = document.getElementsByTagName('head')[0];
+      var script = document.createElement('script');
+      script.src = 'vendor/20_f6e885f0_js_jquery-1.js';
+      head.appendChild(script);
+    }</script><script>if (!Array.prototype.includes) {
+      Object.defineProperty(Array.prototype, 'includes', {
+        value: function (valueToFind, fromIndex) {
+
+          if (this == null) {
+            throw new TypeError('"this" is null or not defined');
+          }
+
+          // 1. var O be ? ToObject(this value).
+          var o = Object(this);
+
+          // 2. var len be ? ToLength(? Get(O, "length")).
+          var len = o.length >>> 0;
+
+          // 3. If len is 0, return false.
+          if (len === 0) {
+            return false;
+          }
+
+          // 4. var n be ? ToInteger(fromIndex).
+          //    (If fromIndex is undefined, this step produces the value 0.)
+          var n = fromIndex | 0;
+
+          // 5. If n �� 0, then
+          //  a. var k be n.
+          // 6. Else n < 0,
+          //  a. var k be len + n.
+          //  b. If k < 0, var k be 0.
+          var k = Math.max(n >= 0 ? n : len - Math.abs(n), 0);
+
+          function sameValueZero(x, y) {
+            return x === y || (typeof x === 'number' && typeof y === 'number' && isNaN(x) && isNaN(y));
+          }
+
+          // 7. Repeat, while k < len
+          while (k < len) {
+            // a. var elementK be the result of ? Get(O, ! ToString(k)).
+            // b. If SameValueZero(valueToFind, elementK) is true, return true.
+            if (sameValueZero(o[k], valueToFind)) {
+              return true;
+            }
+            // c. Increase k by 1. 
+            k++;
+          }
+
+          // 8. Return false
+          return false;
+        }
+      });
+    }
+    /*黑夜模式*/
+    var isIOS = /iphone|ipad/gi.test(navigator.appVersion);
+    var ua = window.navigator.userAgent,
+      themeReg = /(hxtheme|pastheme)\/(\S*)/,
+      bodyTag = '<body>';
+    if (ua.match(themeReg)) {
+      if (ua.match(themeReg)[2] == 1) {
+        if (isIOS) {
+          bodyTag = '<body class="black iosBlack black-new">';
+        } else {
+          bodyTag = '<body class="black androidBlack">';
+        }
+      }
+    }</script><script>window.screenShotHeight = 2100
+    if (window.F10Utils.getBroker() == 'hkus' || window.F10Utils.getBroker() == 'thspro' || window.F10Utils.getBroker() == 'ths' || window.F10Utils.getBroker() == 'ifind') {
+      var TimeShare = setTimeout(function () {
+        callNativeHandler('notifyWebHandleEvent', {
+          'method': 'setTitleBar',
+          'params': {
+            'rightViewType': 'ShareImageView', //右上角功能的类型
+            'stopSetNil': 'yes',//显示右上角按钮
+          }
+        });
+        clearTimeout(TimeShare);
+        TimeShare = '';
+      }, 500);
+    }</script><link href="vendor/12_86efa853_BestTureye.css" rel="prefetch"><link href="vendor/13_c68a1b69_LinkBoardLadder.css" rel="prefetch"><link href="vendor/14_805d2493_BestTureye.js" rel="prefetch"><link href="vendor/15_72f2648c_LinkBoardLadder.js" rel="prefetch"><link href="vendor/16_895e049d_chunk-vendors.css" rel="preload" as="style"><link href="vendor/17_a2e962e3_limtupInfo.css" rel="preload" as="style"><link href="vendor/18_34183566_chunk-vendors.js" rel="preload" as="script"><link href="vendor/19_cd992c57_limtupInfo.js" rel="preload" as="script"><link href="vendor/16_895e049d_chunk-vendors.css" rel="stylesheet"><link href="vendor/17_a2e962e3_limtupInfo.css" rel="stylesheet"></head><script>document.write(bodyTag)</script><div id="app"></div><script>window.hxmPageStat({ 'id': 'free_ztjj', 'url_ver': 'F10-1725' })</script><script src="vendor/18_34183566_chunk-vendors.js"></script><script src="vendor/19_cd992c57_limtupInfo.js"></script></html>

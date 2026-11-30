@@ -1,0 +1,223 @@
+/*-------------------------@ white style---------------------------*/
+.global-bg {
+  background-color: #f5f5f5;
+}
+.card-bg {
+  background-color: #ffffff;
+}
+.sub-card-bg {
+  background-color: #ffffff;
+}
+.primary-text-red {
+  color: #e93030;
+}
+.primary-bg-red {
+  background-color: #e93030;
+}
+.primary-text-gray {
+  color: #252525;
+}
+.sub-text-blue {
+  color: #4691ee;
+}
+.sub-bg-blue {
+  background-color: #4691ee;
+}
+.sub-text-green {
+  color: #009900;
+}
+.sub-text-yellow {
+  color: #fea31e;
+}
+.sub-text-pink {
+  color: #df295f;
+}
+.sub-text-purple {
+  color: #9c27b0;
+}
+.sub-text-indigo {
+  color: #5856d6;
+}
+.sub-text-orange {
+  color: #5856d6;
+}
+.sub-text-gray {
+  color: #999999;
+}
+.text-primary {
+  color: #323232;
+}
+.text-sub {
+  color: #666666;
+}
+.text-desc {
+  color: #999999;
+}
+.text-tip {
+  color: #cccccc;
+}
+.line-base {
+  background-color: #eeeeee;
+}
+.line-base-bd {
+  border-color: #eeeeee;
+}
+.line-dark {
+  background-color: #dddddd;
+}
+.line-dark-bd {
+  border-color: #dddddd;
+}
+.line-red {
+  background-color: #e93030;
+}
+.line-red-bd {
+  border-color: #e93030;
+}
+.data-card-bg {
+  background-color: #fbfbfb;
+}
+.light-shocking-pink {
+  color: #f06f6f;
+}
+.light-blue {
+  color: #7eb2f3;
+}
+.light-orange {
+  color: #ffa65f;
+}
+.light-violet {
+  color: #8a89e2;
+}
+.light-yellow {
+  color: #febf62;
+}
+.light-pink {
+  color: #e96a8f;
+}
+.light-green {
+  color: #4db84d;
+}
+[theme-mode="black"] .global-bg {
+  background-color: #020202;
+}
+[theme-mode="black"] .card-bg {
+  background-color: #121212;
+}
+[theme-mode="black"] .sub-card-bg {
+  background-color: #1e1e1e;
+}
+[theme-mode="black"] .primary-text-red {
+  color: #fd4332;
+}
+[theme-mode="black"] .primary-bg-red {
+  background-color: #fd4332;
+}
+[theme-mode="black"] .primary-text-gray {
+  color: 252528;
+}
+[theme-mode="black"] .sub-text-blue {
+  color: #3d76b8;
+}
+[theme-mode="black"] .sub-bg-blue {
+  background-color: #3d76b8;
+}
+[theme-mode="black"] .sub-text-green {
+  color: #30a431;
+}
+[theme-mode="black"] .sub-text-yellow {
+  color: #c17c17;
+}
+[theme-mode="black"] .sub-text-pink {
+  color: #aa1f48;
+}
+[theme-mode="black"] .sub-text-purple {
+  color: #6d1b7b;
+}
+[theme-mode="black"] .sub-text-indigo {
+  color: #37367a;
+}
+[theme-mode="black"] .sub-text-orange {
+  color: #37367a;
+}
+[theme-mode="black"] .sub-text-gray {
+  color: #8e8e8e;
+}
+[theme-mode="black"] .text-primary {
+  color: #d2d2d3;
+}
+[theme-mode="black"] .text-sub {
+  color: #a9a9a9;
+}
+[theme-mode="black"] .text-desc {
+  color: #8e8e8e;
+}
+[theme-mode="black"] .text-tip {
+  color: #666666;
+}
+[theme-mode="black"] .line-base {
+  background-color: #222222;
+}
+[theme-mode="black"] .line-base-bd {
+  border-color: #222222;
+}
+[theme-mode="black"] .line-dark {
+  background-color: #282828;
+}
+[theme-mode="black"] .line-dark-bd {
+  border-color: #282828;
+}
+[theme-mode="black"] .line-red {
+  background-color: #fd4332;
+}
+[theme-mode="black"] .line-red-bd {
+  border-color: #fd4332;
+}
+[theme-mode="black"] .data-card-bg {
+  background-color: #0c0c0c;
+}
+[theme-mode="black"] .night-light-shocking-pink {
+  color: #a32222;
+}
+[theme-mode="black"] .night-light-blue {
+  color: #3165a6;
+}
+[theme-mode="black"] .night-light-orange {
+  color: #3165a6;
+}
+[theme-mode="black"] .night-light-violet {
+  color: #3d3c95;
+}
+[theme-mode="black"] .night-light-yellow {
+  color: #b17215;
+}
+[theme-mode="black"] .night-light-pink {
+  color: #e96a8f;
+}
+[theme-mode="black"] .night-light-green {
+  color: #4db84d;
+}
+[theme-mode="black"][theme-platform="gphone"] .global-bg {
+  background-color: #171616;
+}
+[theme-mode="black"][theme-platform="gphone"] .card-bg {
+  background-color: #1e1e1e;
+}
+[theme-mode="black"][theme-platform="gphone"] .sub-card-bg {
+  background-color: #1e1e1e;
+}
+[theme-mode="black"][theme-platform="gphone"] .line-base-bd {
+  border-color: #313131;
+}
+[theme-mode="black"][theme-platform="gphone"] .line-base {
+  background-color: #313131;
+}
+[theme-mode="black"][theme-platform="gphone"] .line-dark {
+  background-color: #333333;
+}
+[theme-mode="black"][theme-platform="gphone"] .line-dark-bg {
+  border-color: #333333;
+}
+[theme-mode="black"][theme-platform="gphone"] .data-card-bg {
+  background-color: #1b1b1b;
+}
