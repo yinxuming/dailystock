@@ -128,29 +128,23 @@ html[theme-mode="black"] body {
     overflow: hidden;
 }
 
-/* 打板预警保留原站 board-message 节点，Vue 后续更新仍可见 */
+/* 打板预警保留原站 board-message 节点（原生为单行 swiper 轮播，wrapper 高 .42rem、
+   靠 transform 翻动），Vue 后续更新仍可见。严禁覆盖 wrapper 的 transform/height，
+   否则全部条目平铺溢出卡片（2026-12-01 修复）。 */
 .boardWran-box .board-message {
     width: 100% !important;
     margin: 0 !important;
-    height: 1.3rem !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
+    height: .42rem !important;
+    overflow: hidden !important;
     text-align: center !important;
-    line-height: .34rem !important;
-    font-size: .22rem !important;
     color: #e93030 !important;
-}
-
-.boardWran-box .board-message .swiper-wrapper {
-    height: auto !important;
-    transform: none !important;
 }
 
 .boardWran-box .board-message .board-item,
 .boardWran-box .board-message .board-msg {
     color: #e93030 !important;
     font-size: .22rem !important;
+    line-height: .42rem !important;
 }
 
 /* 列表左右区域铺满内容区：右侧宽度 = 容器宽 - 固定首列 */

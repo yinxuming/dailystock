@@ -137,9 +137,12 @@ const Fupan = (function () {
             // 实时直连：显示取数时刻，让用户一眼看出数据不是 GitHub 缓存
             const t = day.realtimeAt ? new Date(day.realtimeAt) : null;
             const hhmmss = t ? [t.getHours(), t.getMinutes(), t.getSeconds()].map(n => String(n).padStart(2, '0')).join(':') : '--';
-            src = '实时直连 ' + hhmmss + (day.partial ? '（仅三池，无指数/板块/评分）' : '');
+            // 部分数据的完整说明放 tooltip：可见文本过长会把 header-actions 内部挤成 3 行，顶部错乱
+            src = '实时直连 ' + hhmmss + (day.partial ? '（仅三池）' : '');
+            metaEl.title = day.partial ? '实时直连仅取到三池数据（无指数/板块/评分），完整数据请用 GitHub 缓存或实时采集' : '';
         } else {
             src = 'GitHub缓存 · 生成于 ' + (day.generatedAt || '--');
+            metaEl.title = '';
         }
         metaEl.textContent = `数据日期 ${day.date} · ${src}`;
     }
@@ -317,15 +320,18 @@ const Fupan = (function () {
      * 盘中自动刷新：按间隔调用实时取数（内部节流），数据变化时重渲染当前子tab。
      * 仅在实时模式 + 交易日盘中 + 当前展示日=今天 + 复盘页激活时执行，
      * 历史日/评分预测（依赖收盘数据）不在此刷新。
+     * 页面在后台不可见（document.hidden）时跳过，避免后台空耗代理请求；
+     * 切回可见时由 visibilitychange 监听强制补刷 1 次（forceOnce）。
      */
-    async function autoRefreshLive() {
+    async function autoRefreshLive(forceOnce) {
+        if (document.hidden) return;
         if (!FupanData.isRealtimeMode() || !currentDate || currentDate !== StockAPI.todayStr()) return;
         const page = document.getElementById('page-fupan');
         if (!page || !page.classList.contains('active')) return;
         if (typeof FupanRealtime === 'undefined' || !FupanRealtime.isTradingWindow()) return;
         if (loading) return;
         try {
-            const day = await FupanData.collectRealtime(currentDate, false);
+            const day = await FupanData.collectRealtime(currentDate, forceOnce === true);
             if (!day || day.realtimeAt === lastLiveAt) return;  // 间隔内无新数据，不重渲染
             lastLiveAt = day.realtimeAt;
             renderSub(currentSub, day);
@@ -342,6 +348,12 @@ const Fupan = (function () {
             liveTimer = setInterval(autoRefreshLive, 30000);
         }
     }
+
+    // 页面后台不可见时 30s 轮询直接跳过（autoRefreshLive 首行守卫）；
+    // 切回可见时补刷 1 次：当日盘中强制绕过间隔节流，历史日仍按节流/缓存逻辑处理
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') autoRefreshLive(true);
+    });
 
     /**
      * 实时采集当前选中交易日的数据，并直接回写公开仓库缓存（TODO51.1.2）。
