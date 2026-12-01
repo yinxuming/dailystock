@@ -78,8 +78,9 @@ html[theme-mode="black"] body {
 .boardWran-box {
     margin: 0 .08rem .14rem 0 !important;
     height: 1.9rem !important;
-    min-width: 1.9rem !important;
-    width: 2.05rem !important;
+    min-width: 4.1rem !important;
+    width: 4.1rem !important;
+    max-width: 4.1rem !important;
     padding: 0 !important;
     border: 1px solid #f0d8d8 !important;
     border-radius: .28rem !important;
@@ -127,10 +128,229 @@ html[theme-mode="black"] body {
     overflow: hidden;
 }
 
+/* 打板预警保留原站 board-message 节点，Vue 后续更新仍可见 */
+.boardWran-box .board-message {
+    width: 100% !important;
+    margin: 0 !important;
+    height: 1.3rem !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+    line-height: .34rem !important;
+    font-size: .22rem !important;
+    color: #e93030 !important;
+}
+
+.boardWran-box .board-message .swiper-wrapper {
+    height: auto !important;
+    transform: none !important;
+}
+
+.boardWran-box .board-message .board-item,
+.boardWran-box .board-message .board-msg {
+    color: #e93030 !important;
+    font-size: .22rem !important;
+}
+
+/* 列表左右区域铺满内容区：右侧宽度 = 容器宽 - 固定首列 */
+.stcokList-box .select-wrapper-top .tab-box .tab-left,
+.stcokList-box .table-wrapper .tab-item .tab-left {
+    width: 2.05rem !important;
+    min-width: 2.05rem !important;
+    max-width: 2.05rem !important;
+}
+
+.stcokList-box .select-wrapper-top .tab-box .tab-right,
+.stcokList-box .table-wrapper .tab-item .tab-right {
+    width: calc(100% - 2.05rem) !important;
+    min-width: calc(100% - 2.05rem) !important;
+}
+
+/* 左滑涨幅进度列整体移除：表头列 + 行内红色进度/价格块都不显示 */
+.stcokList-box .swiper-fenshi .fenshi-zf,
+.stcokList-box .swiper-fenshi .charts .chart-rate,
+.stcokList-box .swiper-fenshi .chart-rate,
+.stcokList-box .swiper-fenshi .chart-zf,
+.stcokList-box .swiper-fenshi .chart-gj {
+    display: none !important;
+}
+
+.stcokList-box .swiper-fenshi .fenshi-text {
+    width: 100% !important;
+}
+
+/* 普通涨幅列保持卡片宽度；价格小字由适配器写入该列单元格 */
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(2) {
+    width: 2.05rem !important;
+    min-width: 2.05rem !important;
+    max-width: 2.05rem !important;
+}
+
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(2) .swiper-table-item .swiper-table-text {
+    width: 100% !important;
+}
+
+/* 原「最新」列隐藏，价格并入涨幅列下方 */
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(3) {
+    display: none !important;
+}
+
+/* 涨停原因列宽度加宽（原 3.36rem，TODO53 再加宽） */
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) {
+    width: 4.5rem !important;
+    min-width: 4.5rem !important;
+    max-width: 4.5rem !important;
+}
+
+/* 涨停原因列去左右内边距 + 内层文本容器占满整列（vendor 固定 1.68rem 居中导致两侧大片空白） */
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) .swiper-table-item,
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) .swiper-table-text {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+}
+
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) .swiper-table-text {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+}
+
+/* 原因文本允许换行；保持 vendor 的垂直居中（flex align-items:center + 高度 .94rem），
+   两行文本 (.38rem×2) 在行内居中，避免视觉上跨行造成数据错位的观感 */
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) .swiper-scroll {
+    white-space: normal;
+    overflow: hidden;
+}
+
+.stcokList-box .select-wrapper-top .tab-box .tab-right .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) .swiper-table-item .swiper-table-text[data-v-efaec0aa],
+.stcokList-box .table-wrapper .tab-item .tab-right .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) .swiper-table-item .swiper-table-text[data-v-efaec0aa] {
+    width: 100% !important;
+    max-width: none !important;
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    word-break: break-all;
+    line-height: .28rem !important;
+}
+
+.stcokList-box .swiper-table-item {
+    position: relative;
+}
+
+.zt-price-sub {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: .03rem;
+    display: block;
+    font-size: .18rem;
+    line-height: .22rem;
+    color: #888;
+    text-align: center;
+}
+
+/* ===== TODO53 常驻缩小版分时预览条 =====
+   结构：tab-right 内预留 --zt-mini-w 宽的固定条（适配器注入 .zt-mini-strip），
+   swiper-container 整体右移让出该列；右滑完整版分时（vendor slide 0）不受影响。 */
+:root {
+    --zt-mini-w: 2rem; /* 与适配器 MINI_W_REM 无耦合：条宽全部由 CSS 控制 */
+}
+
+.stcokList-box .select-wrapper-top .tab-box .tab-right,
+.stcokList-box .table-wrapper .tab-item .tab-right {
+    position: relative;
+}
+
+.stcokList-box .select-wrapper-top .tab-box .tab-right .swiper-container,
+.stcokList-box .table-wrapper .tab-item .tab-right .swiper-container {
+    width: calc(100% - var(--zt-mini-w)) !important;
+    margin-left: var(--zt-mini-w) !important;
+}
+
+.zt-mini-strip {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: var(--zt-mini-w);
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #fff;
+    pointer-events: none; /* 手势/点击穿透到下层 swiper，保证右滑拉出完整版不受影响 */
+    transition: opacity .2s ease;
+}
+
+/* 表头条：仅显示「分时预览」小字 */
+.zt-mini-strip-head {
+    align-items: center;
+    justify-content: center;
+    font-size: .2rem;
+    color: #999;
+    letter-spacing: .02rem;
+}
+
+/* 行条：每行一个缩小版分时 sparkline */
+.zt-mini-row {
+    display: flex;
+    align-items: center;
+    padding: .03rem .04rem;
+    box-sizing: border-box;
+}
+
+.zt-mini-row svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+/* 右滑完整版分时打开（vendor slide 0 激活）时隐藏常驻条 */
+body.zt-fenshi-open .zt-mini-strip {
+    opacity: 0;
+}
+
 @media (max-width: 768px) {
-    .cell-wrapper[data-v-b5009508],
-    .boardWran-box {
+    :root {
+        --zt-mini-w: 1.6rem;
+    }
+
+    .stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) {
+        width: 4.5rem !important;
+        min-width: 4.5rem !important;
+        max-width: 4.5rem !important;
+    }
+}
+
+@media (max-width: 768px) {
+    .cell-wrapper[data-v-b5009508] {
         width: 1.8rem !important;
         min-width: 1.8rem !important;
+    }
+
+    .boardWran-box {
+        width: 3.6rem !important;
+        min-width: 3.6rem !important;
+        max-width: 3.6rem !important;
+    }
+
+    .stcokList-box .select-wrapper-top .tab-box .tab-left,
+    .stcokList-box .table-wrapper .tab-item .tab-left {
+        width: 1.8rem !important;
+        min-width: 1.8rem !important;
+        max-width: 1.8rem !important;
+    }
+
+    .stcokList-box .select-wrapper-top .tab-box .tab-right,
+    .stcokList-box .table-wrapper .tab-item .tab-right {
+        width: calc(100% - 1.8rem) !important;
+        min-width: calc(100% - 1.8rem) !important;
+    }
+
+    .stcokList-box .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) {
+        width: 3.36rem !important;
+        min-width: 3.36rem !important;
+        max-width: 3.36rem !important;
     }
 }
