@@ -340,3 +340,185 @@ body.zt-fenshi-open .zt-mini-strip {
         max-width: 3.36rem !important;
     }
 }
+
+/* ===== TODO53 筛选条件：自建独立弹窗（遮罩+对话框，完全自控开关与应用） ===== */
+.zt-filter-btn {
+    display: inline-flex;
+    align-items: center;
+    height: .36rem;
+    padding: 0 .16rem;
+    margin-left: .12rem;
+    border: 1px solid #e93030;
+    border-radius: .04rem;
+    background: #fff;
+    color: #e93030;
+    font-size: .22rem;
+    cursor: pointer;
+    user-select: none;
+}
+
+.zt-filter-btn:active {
+    background: #fdeaea;
+}
+
+.zt-filter-mask {
+    position: fixed;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, .45);
+}
+
+.zt-filter-dialog {
+    width: 6.4rem;
+    max-width: 92vw;
+    padding: .24rem .28rem .2rem;
+    background: #fff;
+    border-radius: .08rem;
+    box-shadow: 0 .06rem .3rem rgba(0, 0, 0, .25);
+    font-size: .24rem;
+    color: #333;
+    box-sizing: border-box;
+}
+
+.zt-fd-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+    font-size: .26rem;
+    margin-bottom: .18rem;
+}
+
+.zt-fd-x {
+    font-size: .3rem;
+    color: #999;
+    cursor: pointer;
+    line-height: 1;
+}
+
+.zt-fd-x:hover {
+    color: #e93030;
+}
+
+.zt-pf-row {
+    display: flex;
+    align-items: center;
+    gap: .08rem;
+    margin-bottom: .14rem;
+}
+
+.zt-pf-label {
+    flex: 0 0 auto;
+    min-width: 1.1rem;
+    color: #666;
+}
+
+.zt-pf-in {
+    width: .9rem;
+    height: .34rem;
+    padding: 0 .06rem;
+    border: 1px solid #ddd;
+    border-radius: .04rem;
+    font-size: .22rem;
+    text-align: center;
+    background: #fff;
+    outline: none;
+}
+
+.zt-pf-in:focus {
+    border-color: #e93030;
+}
+
+.zt-pf-num {
+    width: .7rem;
+}
+
+.zt-pf-row i {
+    font-style: normal;
+    color: #999;
+}
+
+.zt-pf-ck {
+    display: inline-flex;
+    align-items: center;
+    gap: .04rem;
+    margin-right: .12rem;
+    cursor: pointer;
+}
+
+.zt-pf-ck input {
+    width: .24rem;
+    height: .24rem;
+    accent-color: #e93030;
+}
+
+.zt-pf-hint {
+    color: #999;
+    font-size: .2rem;
+}
+
+.zt-fd-foot {
+    display: flex;
+    align-items: center;
+    gap: .12rem;
+    margin-top: .18rem;
+}
+
+.zt-fd-apply {
+    height: .4rem;
+    padding: 0 .24rem;
+    border: none;
+    border-radius: .04rem;
+    background: #e93030;
+    color: #fff;
+    font-size: .24rem;
+    cursor: pointer;
+}
+
+.zt-fd-apply:active {
+    opacity: .85;
+}
+
+.zt-fd-clear {
+    height: .4rem;
+    padding: 0 .18rem;
+    border: 1px solid #ddd;
+    border-radius: .04rem;
+    background: #fff;
+    font-size: .24rem;
+    color: #666;
+    cursor: pointer;
+}
+
+.zt-fd-clear:active {
+    background: #f0f0f0;
+}
+
+/* ===== TODO53 连板天梯：2板保持原色，2板以上按板数浅色背景区分（data-zt-h 由适配器写入） ===== */
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="3"] {
+    background: #e8f1fb;
+}
+
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="4"] {
+    background: #e0edf9;
+}
+
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="5"] {
+    background: #efe9f7;
+}
+
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="6"],
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="7"],
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="8"],
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="9"],
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="10"],
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="11"],
+.board-ladder .ladder-wrapper .count-ladder[data-zt-h="12"] {
+    background: #f7ecef;
+}

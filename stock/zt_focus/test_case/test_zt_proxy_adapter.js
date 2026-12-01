@@ -13,6 +13,8 @@ function assert(name, ok) {
 const opens = [];
 function NativeXHR() {
     this.open = function (method, url) { opens.push({ method, url }); };
+    // 拦截层会挂 load 监听（mini-strip 分时捕获），桩需支持
+    this.addEventListener = function () {};
 }
 
 const ctx = {

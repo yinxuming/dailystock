@@ -126,20 +126,38 @@
         return m ? m[0] : '';
     }
 
-    /** 拦截池接口响应：抓取 code→time_preview(9004)/change_rate */
+    /** 拦截池接口响应：抓取 code→time_preview(9004)/change_rate + TODO53 全字段行缓存 */
     function capturePoolResponse(xhr) {
         try {
             var url = String(xhr.__ztUrl || '');
             if (url.indexOf('/dataapi/limit_up/') < 0) return;
             var d = JSON.parse(xhr.responseText);
-            // 池接口行数据在 data.info（实测 2026-11-30），兼容 data.list 兜底
-            var list = d && d.data && (d.data.info || d.data.list);
+            // 池接口行数据在 data.info（实测 2026-11-30），兼容 data.list 兜底；
+            // block_top 的 data 为板块数组（每个板块含 stock_list），展平后一并缓存
+            var list = null;
+            if (d && d.data) {
+                if (Array.isArray(d.data)) {
+                    list = [];
+                    for (var b = 0; b < d.data.length; b++) {
+                        var sl = d.data[b] && d.data[b].stock_list;
+                        if (Array.isArray(sl)) list = list.concat(sl);
+                    }
+                } else {
+                    list = d.data.info || d.data.list || null;
+                }
+            }
             if (!Array.isArray(list)) return;
             var changed = false;
+            var captured = false;
             for (var i = 0; i < list.length; i++) {
                 var row = list[i];
                 var code = normCode(row && row.code);
-                if (!code || !Array.isArray(row.time_preview) || row.time_preview.length < 2) continue;
+                if (!code) continue;
+                // TODO53：全字段缓存（code→row + 名称索引），供筛选谓词使用
+                rowData[code] = row;
+                if (row.name) rowNameIndex[String(row.name).trim()] = code;
+                captured = true;
+                if (!Array.isArray(row.time_preview) || row.time_preview.length < 2) continue;
                 poolPreview[code] = {
                     p: row.time_preview,
                     c: typeof row.change_rate === 'number' ? row.change_rate : 0
@@ -150,6 +168,7 @@
                 poolDataVersion++;
                 syncMiniStrips();
             }
+            if (captured) scheduleFilterApply();
         } catch (e) { /* 非池接口或非 JSON 响应，忽略 */ }
     }
 
@@ -265,6 +284,342 @@
         });
     }
 
+    // ===== TODO53 筛选优化 =====
+    // ①筛选弹层点击外部自动关闭 ②记住上次tab ③多条件筛选（最后涨停时间段/形态/板数/市值）持久化
+    // ④连板天梯按板数浅色背景。全部为旁路定制：不改写原站 Vue 状态，筛选基于拦截到的接口行数据做 DOM 隐藏。
+
+    var FILTERS_KEY = 'zt_focus_filters_v1';
+    var LAST_TAB_KEY = 'zt_focus_last_tab';
+    var ZT_ROUTES = ['/limtupStrength', '/bestTureye', '/linkBoardLadder'];
+
+    /** 行字段缓存：code(6位) -> 原始行（涨停池/block_top 成分股）；rowNameIndex: 名称 -> code（风口 DOM 无 code，按名映射） */
+    var rowData = Object.create(null);
+    var rowNameIndex = Object.create(null);
+
+    /** localStorage 安全读写（隐私模式/独立域下禁用时静默降级） */
+    function lsGet(key) {
+        try { return window.localStorage.getItem(key) || ''; } catch (e) { return ''; }
+    }
+    function lsSet(key, val) {
+        try { window.localStorage.setItem(key, val); } catch (e) { /* 忽略 */ }
+    }
+
+    // ---------- ② 记住上次 tab（路由式：/limtupStrength /bestTureye /linkBoardLadder） ----------
+    /** 读取当前 hash 中的已知路由；无则空串 */
+    function currentRoute() {
+        var h = String(location.hash || '');
+        for (var i = 0; i < ZT_ROUTES.length; i++) {
+            if (h.indexOf(ZT_ROUTES[i]) >= 0) return ZT_ROUTES[i];
+        }
+        return '';
+    }
+    /** 载入时无已知路由且有记忆 → replace 恢复（不留历史）；hashchange 时保存。需在原站路由启动前执行 */
+    function initTabMemory() {
+        var r = currentRoute();
+        if (r) {
+            lsSet(LAST_TAB_KEY, r);
+        } else {
+            var last = lsGet(LAST_TAB_KEY);
+            if (ZT_ROUTES.indexOf(last) >= 0 && typeof location.replace === 'function') {
+                location.replace(location.pathname + location.search + '#' + last);
+            }
+        }
+        if (typeof window.addEventListener === 'function') {
+            window.addEventListener('hashchange', function () {
+                var r2 = currentRoute();
+                if (r2) lsSet(LAST_TAB_KEY, r2);
+            });
+        }
+    }
+    initTabMemory();
+
+    // ---------- 多条件筛选 ----------
+    function emptyFilters() {
+        return { timeStart: '', timeEnd: '', types: [], lbMin: '', lbMax: '', mvMin: '', mvMax: '' };
+    }
+    var filterPrefs = (function () {
+        try {
+            var p = JSON.parse(lsGet(FILTERS_KEY) || '{}') || {};
+            var base = emptyFilters();
+            for (var k in base) {
+                if (p[k] !== undefined && p[k] !== null) base[k] = p[k];
+            }
+            if (!Array.isArray(base.types)) base.types = [];
+            return base;
+        } catch (e) { return emptyFilters(); }
+    })();
+    function saveFilterPrefs() { lsSet(FILTERS_KEY, JSON.stringify(filterPrefs)); }
+
+    /** 表单数值：空/非法 → null */
+    function numVal(v) {
+        if (v === '' || v === null || v === undefined) return null;
+        var n = Number(v);
+        return isFinite(n) ? n : null;
+    }
+
+    /** HH:mm → 分钟数；非法返回 null */
+    function hmToMin(s) {
+        var m = /^(\d{1,2}):(\d{1,2})$/.exec(String(s || '').trim());
+        if (!m) return null;
+        var v = (+m[1]) * 60 + (+m[2]);
+        return (v >= 0 && v < 1440) ? v : null;
+    }
+
+    /** 秒级时间戳 → 北京时间 HH:mm（UTC+8 显式换算，不依赖浏览器时区，与 fupan_realtime.fmtTime 同口径） */
+    function tsToHHmm(sec) {
+        var n = Number(sec);
+        if (!(n > 0)) return '';
+        var d = new Date(n * 1000 + 8 * 3600 * 1000);
+        return isNaN(d.getTime()) ? '' : d.toISOString().slice(11, 16);
+    }
+
+    /** 解码板数：真实数据 high_days 是中文串（"首板"/"3天3板"），数字编码在 high_days_value
+     *  （板数=值>>16：65537→首板1板、196611→3天3板3板）；兼容数字型 high_days 与 continue_num。 */
+    function decodeLb(row) {
+        if (!row) return null;
+        var hv = Number(row.high_days_value);
+        if (isFinite(hv) && hv > 0) return Math.floor(hv / 65536);
+        var hd = Number(row.high_days);
+        if (isFinite(hd) && hd > 0) return Math.floor(hd / 65536);
+        var cn = Number(row.continue_num);
+        return cn > 0 ? cn : null;
+    }
+
+    /**
+     * 筛选谓词：启用的条件全部满足才返回 true。
+     * 行字段缺失 → 该条件忽略（TODO53：接口没返回的就忽略筛选条件）；无数据行 → 保守显示。
+     */
+    function matchRow(row, p) {
+        if (!row) return true;
+        var t1 = hmToMin(p.timeStart), t2 = hmToMin(p.timeEnd);
+        if (t1 !== null || t2 !== null) {
+            var tm = hmToMin(tsToHHmm(row.last_limit_up_time));
+            if (tm !== null) {
+                if (t1 !== null && tm < t1) return false;
+                if (t2 !== null && tm > t2) return false;
+            }
+        }
+        if (Array.isArray(p.types) && p.types.length) {
+            var ty = String(row.limit_up_type || '').trim();
+            if (ty && p.types.indexOf(ty) < 0) return false;
+        }
+        var l1 = numVal(p.lbMin), l2 = numVal(p.lbMax);
+        if (l1 !== null || l2 !== null) {
+            var lb = decodeLb(row);
+            if (lb !== null) {
+                if (l1 !== null && lb < l1) return false;
+                if (l2 !== null && lb > l2) return false;
+            }
+        }
+        var m1 = numVal(p.mvMin), m2 = numVal(p.mvMax);
+        if (m1 !== null || m2 !== null) {
+            var v = Number(row.currency_value);
+            if (isFinite(v) && v > 0) {
+                var yi = v >= 1e6 ? v / 1e8 : v; // 元→亿；已为亿口径则原值
+                if (m1 !== null && yi < m1) return false;
+                if (m2 !== null && yi > m2) return false;
+            }
+        }
+        return true;
+    }
+
+    /** 是否有任一启用的筛选条件 */
+    function filtersActive() {
+        var p = filterPrefs;
+        return hmToMin(p.timeStart) !== null || hmToMin(p.timeEnd) !== null
+            || (Array.isArray(p.types) && p.types.length > 0)
+            || numVal(p.lbMin) !== null || numVal(p.lbMax) !== null
+            || numVal(p.mvMin) !== null || numVal(p.mvMax) !== null;
+    }
+
+    /** 筛选应用调度（防抖：拦截数据后到与输入变化共用） */
+    var filterApplyTimer = 0;
+    function scheduleFilterApply() {
+        if (filterApplyTimer) return;
+        filterApplyTimer = setTimeout(function () {
+            filterApplyTimer = 0;
+            applyFilters();
+        }, 120);
+    }
+
+    /**
+     * 应用筛选（DOM 隐藏，不改原站数据流）：
+     * 涨停强度 = tab-left 行与各列 swiper-table 同索引行一起隐藏；最强风口 = .list-item 按 name 映射隐藏；
+     * 连板天梯不筛（无个股表）。
+     */
+    function applyFilters() {
+        try {
+            var active = filtersActive();
+            // 涨停强度表
+            var items = document.querySelectorAll('.stcokList-box .table-wrapper .tab-item');
+            Array.prototype.forEach.call(items, function (item) {
+                var tabLeft = item.querySelector('.tab-left');
+                if (!tabLeft) return;
+                var wrap = item.querySelector('.tab-right .swiper-container > .swiper-wrapper');
+                var cols = [];
+                if (wrap) {
+                    // 收集全部 slide 列：除 swiper-table 外还有 swiper-table-big（时间大字列）、
+                    // swiper-table-toBig（封板率）、swiper-fenshi（分时预览），行数一致需统一同步隐藏，
+                    // 只匹配 swiper-table 会造成左右行错位（2026-12-01 修复）
+                    Array.prototype.forEach.call(wrap.children, function (ch) {
+                        if (ch.children && ch.children.length) cols.push(ch);
+                    });
+                }
+                var rows = tabLeft.children;
+                for (var i = 0; i < rows.length; i++) {
+                    var codeEl = rows[i].querySelector('.tab-left-code');
+                    var code = normCode(codeEl && codeEl.textContent);
+                    var show = !active || matchRow(code ? rowData[code] : null, filterPrefs);
+                    var disp = show ? '' : 'none';
+                    if (rows[i].style.display !== disp) rows[i].style.display = disp;
+                    for (var j = 0; j < cols.length; j++) {
+                        var cell = cols[j].children[i];
+                        if (cell && cell.style.display !== disp) cell.style.display = disp;
+                    }
+                }
+            });
+            // 最强风口成分股（.stock-list 在天梯 chunk 中也存在，需排除 .board-ladder 内的）
+            Array.prototype.forEach.call(document.querySelectorAll('.stock-list'), function (listEl) {
+                var p = listEl, isLadder = false;
+                while (p) {
+                    if (p.classList && p.classList.contains('board-ladder')) { isLadder = true; break; }
+                    p = p.parentElement;
+                }
+                if (isLadder) return;
+                var shown = 0;
+                Array.prototype.forEach.call(listEl.children, function (it) {
+                    if (!it.classList || !it.classList.contains('list-item')) return;
+                    var nameEl = it.querySelector('span');
+                    var name = String((nameEl && nameEl.textContent) || '').trim();
+                    var code = rowNameIndex[name];
+                    var show = !active || matchRow(code ? rowData[code] : null, filterPrefs);
+                    it.style.display = show ? '' : 'none';
+                    if (show) shown++;
+                });
+                listEl.style.display = (active && !shown) ? 'none' : '';
+            });
+        } catch (e) {
+            console.warn('涨停聚焦筛选应用失败:', e.message);
+        }
+    }
+
+    // ---------- ④ 连板天梯按板数浅色背景 ----------
+    /** 遍历梯级组，读 .ladder-count 文本"N板"，N≥2 写 data-zt-h 供 CSS 区分配色 */
+    function applyLadderColors() {
+        Array.prototype.forEach.call(document.querySelectorAll('.board-ladder .count-ladder'), function (group) {
+            var cnt = group.querySelector('.ladder-count');
+            var m = /(\d+)\s*板/.exec(String((cnt && cnt.textContent) || ''));
+            var n = m ? Number(m[1]) : 0;
+            if (n >= 2) {
+                if (group.getAttribute('data-zt-h') !== String(n)) group.setAttribute('data-zt-h', String(n));
+            } else if (group.hasAttribute('data-zt-h')) {
+                group.removeAttribute('data-zt-h');
+            }
+        });
+    }
+
+    // ---------- 筛选条件弹窗（自建独立 DOM：打开/关闭/应用全部自控，不依赖 vendor 弹层内部状态） ----------
+    var FILTER_DIALOG_HTML = '<div class="zt-fd-head">筛选条件<span class="zt-fd-x" title="关闭并应用">×</span></div>'
+        + '<div class="zt-pf-row"><span class="zt-pf-label">最后涨停</span>'
+        + '<input class="zt-pf-in" data-k="timeStart" placeholder="09:25" maxlength="5">'
+        + '<i>~</i>'
+        + '<input class="zt-pf-in" data-k="timeEnd" placeholder="14:50" maxlength="5"></div>'
+        + '<div class="zt-pf-row"><span class="zt-pf-label">涨停形态</span>'
+        + '<label class="zt-pf-ck"><input type="checkbox" value="换手板">换手板</label>'
+        + '<label class="zt-pf-ck"><input type="checkbox" value="一字板">一字板</label>'
+        + '<label class="zt-pf-ck"><input type="checkbox" value="T字板">T字板</label>'
+        + '<span class="zt-pf-hint">全不选=全部</span></div>'
+        + '<div class="zt-pf-row"><span class="zt-pf-label">板数</span>'
+        + '<input class="zt-pf-in zt-pf-num" data-k="lbMin" placeholder="1" inputmode="numeric">'
+        + '<i>~</i>'
+        + '<input class="zt-pf-in zt-pf-num" data-k="lbMax" placeholder="10" inputmode="numeric"></div>'
+        + '<div class="zt-pf-row"><span class="zt-pf-label">市值(亿)</span>'
+        + '<input class="zt-pf-in zt-pf-num" data-k="mvMin" placeholder="20" inputmode="numeric">'
+        + '<i>~</i>'
+        + '<input class="zt-pf-in zt-pf-num" data-k="mvMax" placeholder="500" inputmode="numeric"></div>'
+        + '<div class="zt-fd-foot">'
+        + '<button class="zt-fd-apply" type="button">应用筛选</button>'
+        + '<button class="zt-fd-clear" type="button">清空条件</button>'
+        + '<span class="zt-pf-hint">条件自动记忆</span></div>';
+
+    /** 创建自建筛选弹窗（遮罩+对话框常驻 body，display 切换；绑定交互）；幂等 */
+    function ensureFilterDialog() {
+        if (document.getElementById('ztFilterMask')) return;
+        var mask = document.createElement('div');
+        mask.id = 'ztFilterMask';
+        mask.className = 'zt-filter-mask';
+        mask.style.display = 'none';
+        var box = document.createElement('div');
+        box.innerHTML = '<div class="zt-filter-dialog">' + FILTER_DIALOG_HTML + '</div>';
+        var dialog = box.firstChild;
+        mask.appendChild(dialog);
+        document.body.appendChild(mask);
+        // 读取输入 → prefs
+        function collect() {
+            Array.prototype.forEach.call(dialog.querySelectorAll('input[data-k]'), function (inp) {
+                filterPrefs[inp.getAttribute('data-k')] = String(inp.value || '').trim();
+            });
+            filterPrefs.types = [];
+            Array.prototype.forEach.call(dialog.querySelectorAll('.zt-pf-ck input'), function (c2) {
+                if (c2.checked) filterPrefs.types.push(c2.value);
+            });
+        }
+        /** 关闭弹窗：保存条件；apply=true 时应用筛选重渲染列表（关闭即生效） */
+        function close(apply) {
+            collect();
+            saveFilterPrefs();
+            mask.style.display = 'none';
+            if (apply) applyFilters();
+        }
+        /** 回填：prefs → 输入框 */
+        function fillInputs() {
+            Array.prototype.forEach.call(dialog.querySelectorAll('input[data-k]'), function (inp) {
+                var k = inp.getAttribute('data-k');
+                inp.value = filterPrefs[k] !== undefined && filterPrefs[k] !== null ? filterPrefs[k] : '';
+            });
+            Array.prototype.forEach.call(dialog.querySelectorAll('.zt-pf-ck input'), function (c2) {
+                c2.checked = filterPrefs.types.indexOf(c2.value) >= 0;
+            });
+        }
+        // 应用筛选 = 保存 + 应用 + 关闭；× 与遮罩空白同效（关闭即生效）
+        dialog.querySelector('.zt-fd-apply').addEventListener('click', function () { close(true); });
+        dialog.querySelector('.zt-fd-x').addEventListener('click', function () { close(true); });
+        mask.addEventListener('click', function (e) {
+            if (e.target === mask) close(true);
+        });
+        // 清空条件：复位 + 立即应用（弹窗保持打开，便于继续设置）
+        dialog.querySelector('.zt-fd-clear').addEventListener('click', function () {
+            var base = emptyFilters();
+            for (var k in base) filterPrefs[k] = base[k];
+            saveFilterPrefs();
+            fillInputs();
+            applyFilters();
+        });
+        // 打开：回填 + 显示
+        mask.__ztOpen = function () {
+            fillInputs();
+            mask.style.display = 'flex';
+        };
+    }
+
+    /** 在原站筛选触发器（.checkbox-popup）旁注入「条件筛选」入口按钮；幂等（vendor 重渲染后自动补建） */
+    function ensureFilterEntry() {
+        var anchor = document.querySelector('.stcokList-box .checkbox-box .checkbox-popup')
+            || document.querySelector('.checkbox-box .checkbox-popup')
+            || document.querySelector('.checkbox-popup');
+        if (!anchor || !anchor.parentElement || anchor.parentElement.querySelector('.zt-filter-btn')) return;
+        var btn = document.createElement('span');
+        btn.className = 'zt-filter-btn';
+        btn.textContent = '条件筛选';
+        btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var mask = document.getElementById('ztFilterMask');
+            if (mask && mask.__ztOpen) mask.__ztOpen();
+        });
+        if (anchor.nextSibling) anchor.parentElement.insertBefore(btn, anchor.nextSibling);
+        else anchor.parentElement.appendChild(btn);
+    }
+
     function applyUiOverrides() {
         try {
             // 广告banner：整块移除，避免继续发图片请求和保留跳转逻辑入口
@@ -311,6 +666,11 @@
             // TODO53：常驻缩小版分时预览条（注入/同步）+ 完整版打开态监听
             syncMiniStrips();
             watchFenshiOpen();
+            // TODO53：筛选优化（自建条件弹窗 / 行筛选 / 天梯配色）
+            ensureFilterEntry();
+            ensureFilterDialog();
+            applyFilters();
+            applyLadderColors();
         } catch (e) {
             console.warn('涨停聚焦UI适配失败:', e.message);
         }
@@ -319,7 +679,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=17';
+        link.href = 'vendor/zt_ui_override.css?v=20';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -337,4 +697,24 @@
     window.__ZT_PROXY_ADAPTER__ = true;
     // 诊断入口（验证用）：池接口捕获的分时预览数据
     window.__ZT_MINI_DEBUG__ = function () { return poolPreview; };
+    // 诊断/单测入口（TODO53）：筛选谓词与数据缓存
+    window.__ZT_FILTER_DEBUG__ = {
+        matchRow: matchRow,
+        decodeLb: decodeLb,
+        tsToHHmm: tsToHHmm,
+        getPrefs: function () { return JSON.parse(JSON.stringify(filterPrefs)); },
+        filtersActive: filtersActive,
+        applyFilters: applyFilters,
+        rowData: function () { return rowData; },
+        rowNameIndex: function () { return rowNameIndex; },
+        injectRows: function (rows) {
+            for (var i = 0; i < rows.length; i++) {
+                var r = rows[i];
+                var c = normCode(r && r.code);
+                if (!c) continue;
+                rowData[c] = r;
+                if (r.name) rowNameIndex[String(r.name).trim()] = c;
+            }
+        }
+    };
 })();
