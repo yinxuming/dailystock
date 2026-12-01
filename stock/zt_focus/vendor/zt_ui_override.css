@@ -24,8 +24,9 @@ html[theme-mode="black"] body {
     justify-content: flex-start !important;
 }
 
+/* 6卡平铺用 display:contents，但排除打板预警内的 slide，否则预警文字平铺在一行 */
 .swiper-card .chartsBox-swiper-block,
-.swiper-card .swiper-slide {
+.swiper-card .swiper-slide:not(.board-message .swiper-slide) {
     display: contents !important;
     width: auto !important;
     min-width: 0 !important;
@@ -74,7 +75,7 @@ html[theme-mode="black"] body {
     display: none !important;
 }
 
-/* 打板预警：去图片，改成与数据卡一致的可点击组件 */
+/* 打板预警：去图片和标题，原站预警列表直接铺满卡片滚动展示 */
 .boardWran-box {
     margin: 0 .08rem .14rem 0 !important;
     height: 1.9rem !important;
@@ -92,59 +93,50 @@ html[theme-mode="black"] body {
 }
 
 .boardWran-box .m-board-image,
-.boardWran-box .board-jump-wrapper {
+.boardWran-box .board-jump-wrapper,
+.boardWran-box .cell-header,
+.boardWran-box .cell-body {
     display: none !important;
 }
 
-.boardWran-box .cell-header {
-    height: .58rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: linear-gradient(135deg, #fff3f3 0%, #ffe3e3 100%) !important;
-    border-bottom: 1px solid #f6d6d6;
-    font-size: .28rem;
-    font-weight: 600;
-}
-
-.boardWran-box .cell-body {
-    height: 1.3rem;
-    padding: .06rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.boardWran-box .zt-warn-text {
-    width: 100%;
-    text-align: center;
-    font-size: .22rem;
-    line-height: .32rem;
-    color: #e93030;
-    word-break: break-all;
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-}
-
-/* 打板预警保留原站 board-message 节点（原生为单行 swiper 轮播，wrapper 高 .42rem、
-   靠 transform 翻动），Vue 后续更新仍可见。严禁覆盖 wrapper 的 transform/height，
-   否则全部条目平铺溢出卡片（2026-12-01 修复）。 */
+/* 打板预警：恢复 slide 的块级布局，每条预警独占一行，垂直列表在卡片内滚动 */
 .boardWran-box .board-message {
     width: 100% !important;
     margin: 0 !important;
-    height: .42rem !important;
-    overflow: hidden !important;
-    text-align: center !important;
+    padding-left: 10px !important;
+    box-sizing: border-box !important;
+    height: 100% !important;
+    overflow-y: auto !important;
+    text-align: left !important;
     color: #e93030 !important;
+}
+
+.boardWran-box .board-message::-webkit-scrollbar {
+    display: none !important;
+}
+
+.boardWran-box .board-message .swiper-container,
+.boardWran-box .board-message .swiper-wrapper {
+    height: auto !important;
+    display: block !important;
+    overflow: visible !important;
+}
+
+.boardWran-box .board-message .swiper-slide {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 1px 0 !important;
 }
 
 .boardWran-box .board-message .board-item,
 .boardWran-box .board-message .board-msg {
     color: #e93030 !important;
     font-size: .22rem !important;
-    line-height: .42rem !important;
+    line-height: .28rem !important;
+    text-align: left !important;
 }
 
 /* 列表左右区域铺满内容区：右侧宽度 = 容器宽 - 固定首列 */

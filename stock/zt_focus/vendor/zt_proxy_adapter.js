@@ -271,31 +271,39 @@
             var banner = document.querySelector('.baner-wrapper');
             if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
 
-            // 打板预警：保留原节点和 Vue 的 .board-message 子节点，只加标题并移动到
-            // 第3个数据卡「涨停打开」后面，保证 Vue 后续刷新预警文字时仍可见。
+            // 打板预警：保留原节点及其 .board-message（Vue 持续刷新列表），
+            // 去掉自定义标题与包裹层，让原站预警 Swiper 列表直接展示并滚动；
+            // 移到第3个数据卡「涨停打开」后面。
             var wrap = document.querySelector('.swiper-card .swiper-wrapper');
             var warn = document.querySelector('.boardWran-box');
             if (wrap && warn) {
+                var header = warn.querySelector('.cell-header');
+                if (header && header.parentNode) header.parentNode.removeChild(header);
+                var body = warn.querySelector('.cell-body');
+                var msg = warn.querySelector('.board-message');
+                if (body && msg && msg.parentNode !== warn) {
+                    warn.insertBefore(msg, body);
+                    if (body.parentNode) body.parentNode.removeChild(body);
+                }
                 if (!warn.classList.contains('zt-warning-cell')) {
-                    var cells = wrap.querySelectorAll('.cell-wrapper');
-                    var header = document.createElement('div');
-                    header.className = 'cell-header';
-                    header.innerHTML = '<span>打板预警</span>';
-                    warn.insertBefore(header, warn.firstChild);
-
-                    var body = warn.querySelector('.cell-body');
-                    if (!body) {
-                        body = document.createElement('div');
-                        body.className = 'cell-body';
-                        warn.appendChild(body);
-                    }
-                    var msg = warn.querySelector('.board-message');
-                    if (msg && msg.parentNode !== body) body.appendChild(msg);
-
                     warn.classList.add('zt-warning-cell');
+                    var cells = wrap.querySelectorAll('.cell-wrapper');
                     if (cells.length >= 3 && cells[2].parentNode) {
                         cells[2].parentNode.insertBefore(warn, cells[2].nextSibling);
                     }
+                }
+                // 预警改为多行列表，禁用原站 swiper 的 transform 翻动，避免列表跳变
+                if (msg && !msg.__ztWarnListMode) {
+                    var swc = msg.querySelector('.swiper-container');
+                    if (swc && swc.swiper && swc.swiper.autoplay) {
+                        swc.swiper.autoplay.stop();
+                    }
+                    msg.__ztWarnListMode = true;
+                }
+                // 消息流：新消息追加到底部后滚动到最底，旧消息依次向上顶出，
+                // 满屏时最新一条始终完整显示在底部。
+                if (msg && msg.scrollHeight > msg.clientHeight) {
+                    msg.scrollTop = msg.scrollHeight;
                 }
             }
 
@@ -311,7 +319,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=10';
+        link.href = 'vendor/zt_ui_override.css?v=17';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
