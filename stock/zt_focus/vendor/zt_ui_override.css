@@ -500,25 +500,36 @@ body.zt-fenshi-open .zt-mini-strip {
     background: #f0f0f0;
 }
 
-/* ===== TODO53 连板天梯：2板保持原色，2板以上按板数浅色背景区分（data-zt-h 由适配器写入） ===== */
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="3"] {
-    background: #e8f1fb;
+/* ===== TODO53 连板天梯：整行（板数+股票列表）背景拉通 =====
+   data-zt-h 由适配器写到整行容器 .ladder-wrapper；需清除子元素自身背景避免盖住行色 */
+.board-ladder .ladder-wrapper .count-ladder,
+.board-ladder .ladder-wrapper .stock-list {
+    background: transparent !important;
 }
 
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="4"] {
-    background: #e0edf9;
+/* 2板保持原站浅灰整行背景（适配器对 n>=2 都写 data-zt-h，故 2板为 data-zt-h="2"） */
+.board-ladder .ladder-wrapper[data-zt-h="2"] {
+    background: rgba(246, 246, 246, .6) !important;
 }
 
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="5"] {
-    background: #efe9f7;
+.board-ladder .ladder-wrapper[data-zt-h="3"] {
+    background: #e6f4ea !important;
 }
 
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="6"],
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="7"],
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="8"],
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="9"],
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="10"],
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="11"],
-.board-ladder .ladder-wrapper .count-ladder[data-zt-h="12"] {
-    background: #f7ecef;
+.board-ladder .ladder-wrapper[data-zt-h="4"] {
+    background: #e0edf9 !important;
+}
+
+.board-ladder .ladder-wrapper[data-zt-h="5"] {
+    background: #efe9f7 !important;
+}
+
+.board-ladder .ladder-wrapper[data-zt-h="6"],
+.board-ladder .ladder-wrapper[data-zt-h="7"],
+.board-ladder .ladder-wrapper[data-zt-h="8"],
+.board-ladder .ladder-wrapper[data-zt-h="9"],
+.board-ladder .ladder-wrapper[data-zt-h="10"],
+.board-ladder .ladder-wrapper[data-zt-h="11"],
+.board-ladder .ladder-wrapper[data-zt-h="12"] {
+    background: #f7ecef !important;
 }

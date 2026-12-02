@@ -503,17 +503,20 @@
         }
     }
 
-    // ---------- ④ 连板天梯按板数浅色背景 ----------
-    /** 遍历梯级组，读 .ladder-count 文本"N板"，N≥2 写 data-zt-h 供 CSS 区分配色 */
+    // ---------- ④ 连板天梯按板数浅色背景（整行拉通） ----------
+    /** 读 .ladder-count 文本"N板"，N≥2 时把 data-zt-h 写到整行容器 .ladder-wrapper，
+     *  让左侧板数与右侧股票列表共用同一背景色 */
     function applyLadderColors() {
         Array.prototype.forEach.call(document.querySelectorAll('.board-ladder .count-ladder'), function (group) {
             var cnt = group.querySelector('.ladder-count');
             var m = /(\d+)\s*板/.exec(String((cnt && cnt.textContent) || ''));
             var n = m ? Number(m[1]) : 0;
+            var row = group.parentElement;
+            if (!row || !row.classList.contains('ladder-wrapper')) return;
             if (n >= 2) {
-                if (group.getAttribute('data-zt-h') !== String(n)) group.setAttribute('data-zt-h', String(n));
-            } else if (group.hasAttribute('data-zt-h')) {
-                group.removeAttribute('data-zt-h');
+                if (row.getAttribute('data-zt-h') !== String(n)) row.setAttribute('data-zt-h', String(n));
+            } else if (row.hasAttribute('data-zt-h')) {
+                row.removeAttribute('data-zt-h');
             }
         });
     }
@@ -679,7 +682,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=20';
+        link.href = 'vendor/zt_ui_override.css?v=25';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
