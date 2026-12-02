@@ -137,6 +137,12 @@
             var list = null;
             if (d && d.data) {
                 if (Array.isArray(d.data)) {
+                    // TODO55：block_top 板块数组整体缓存，供「汇总」视图渲染（成分股仍展平进 rowData）
+                    if (url.indexOf('/block_top') >= 0) {
+                        blockTopData = d.data.slice();
+                        blockTopVersion++;
+                        scheduleBestSummaryRender();
+                    }
                     list = [];
                     for (var b = 0; b < d.data.length; b++) {
                         var sl = d.data[b] && d.data[b].stock_list;
@@ -295,6 +301,10 @@
     /** 行字段缓存：code(6位) -> 原始行（涨停池/block_top 成分股）；rowNameIndex: 名称 -> code（风口 DOM 无 code，按名映射） */
     var rowData = Object.create(null);
     var rowNameIndex = Object.create(null);
+
+    /** TODO55 最强风口板块级缓存：block_top 的 data 数组（板块含 name/change/limit_up_num/stock_list） */
+    var blockTopData = [];
+    var blockTopVersion = 0;
 
     /** localStorage 安全读写（隐私模式/独立域下禁用时静默降级） */
     function lsGet(key) {
@@ -521,6 +531,416 @@
         });
     }
 
+    // ---------- TODO55 最强风口：详细/汇总子 tab ----------
+    /**
+     * 最强风口汇总模块：把原站内容整体视为「详细」，旁路新增「汇总」视图。
+     * 只在内容容器旁注入 tab 栏与汇总面板，通过容器切换显示，不改写原站 vendor。
+     * 数据源为 capturePoolResponse 缓存的 block_top 板块数组。
+     */
+    var BestWindSummary = (function () {
+        var MODE_KEY = 'zt_best_wind_mode';
+        var DEDUP_LEVELS_KEY = 'zt_best_dedup_levels';
+        var DEDUP_ON_KEY = 'zt_best_dedup_on';
+        var state = {
+            body: null, panel: null, tabBar: null,
+            mode: lsGet(MODE_KEY) === 'summary' ? 'summary' : 'detail',
+            sortKey: 'change', sortDesc: true, sig: ''
+        };
+        /** 概念去重级别缓存：概念名 -> 0-1000；默认 0 不写入 localStorage */
+        var dedupLevels = loadDedupLevels();
+        /** 概念去重开关，默认开启 */
+        var dedupOn = lsGet(DEDUP_ON_KEY) !== '0';
+        /** 去重配置变更计数：纳入渲染签名，确保输入/开关后立即重渲染 */
+        var dedupVersion = 0;
+
+        /** HTML 转义：概念名/股票名含特殊字符时避免破坏注入结构 */
+        function esc(s) {
+            return String(s === null || s === undefined ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        /** 读取本地缓存的概念去重级别；非法 JSON 静默降级为空对象 */
+        function loadDedupLevels() {
+            try {
+                var o = JSON.parse(lsGet(DEDUP_LEVELS_KEY) || '{}') || {};
+                return (o && typeof o === 'object') ? o : {};
+            } catch (e) { return {}; }
+        }
+
+        /** 取概念去重级别（非法/缺失按默认 0）；上限 1000 */
+        function getDedupLevel(name) {
+            var v = Number(dedupLevels[String(name || '')]);
+            return isFinite(v) && v > 0 ? Math.min(1000, Math.floor(v)) : 0;
+        }
+
+        /** 设置概念去重级别并持久化；0 为默认值，直接从缓存删除不存储 */
+        function setDedupLevel(name, v) {
+            var n = Number(v);
+            n = isFinite(n) ? Math.max(0, Math.min(1000, Math.floor(n))) : 0;
+            var key = String(name || '');
+            if (!key) return 0;
+            if (n === 0) delete dedupLevels[key];
+            else dedupLevels[key] = n;
+            lsSet(DEDUP_LEVELS_KEY, JSON.stringify(dedupLevels));
+            dedupVersion++;
+            return n;
+        }
+
+        /** 开关概念去重并持久化（默认开启，仅关闭值 '0' 写入本地） */
+        function setDedupOn(on) {
+            dedupOn = !!on;
+            lsSet(DEDUP_ON_KEY, dedupOn ? '1' : '0');
+            dedupVersion++;
+        }
+
+        /**
+         * 概念去重：按「级别降序 > 当前列表排序字段（及方向） > 另一数值字段降序 > 名称」确定处理顺序，
+         * 低级别概念剔除已在高级别概念出现过的股票（按 code，缺失回退名称）。
+         * TODO58：排序字段跟随 state.sortKey/sortDesc，故按涨停数排序时优先按涨停数去重。
+         * @param {Array} blocks 原始板块数组
+         * @returns {Array} 股票列表已裁剪的新数组，原数组与原始股票对象不改
+         */
+        function applyDedup(blocks) {
+            var list = (blocks || []).slice();
+            if (!dedupOn) return list;
+            var k = state.sortKey, dir = state.sortDesc ? -1 : 1;
+            var alt = k === 'change' ? 'limit_up_num' : 'change';
+            var order = list.slice().sort(function (a, b) {
+                // 去重级别始终降序：级别越高越先保留股票
+                var la = getDedupLevel(a && a.name), lb = getDedupLevel(b && b.name);
+                if (la !== lb) return lb - la;
+                // 同级别跟随当前列表排序字段与方向（TODO58）
+                if (k === 'name') {
+                    var nr = String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'zh-CN') * dir;
+                    if (nr) return nr;
+                } else {
+                    var av = Number(a && a[k]) || 0, bv = Number(b && b[k]) || 0;
+                    if (av !== bv) return (av - bv) * dir;
+                }
+                // 兜底：另一数值字段固定降序，再按名称
+                var ax = Number(a && a[alt]) || 0, bx = Number(b && b[alt]) || 0;
+                if (ax !== bx) return bx - ax;
+                return String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'zh-CN');
+            });
+            var seen = Object.create(null);
+            var keptByName = Object.create(null);
+            for (var i = 0; i < order.length; i++) {
+                var b = order[i] || {};
+                var kept = [];
+                var stocks = b.stock_list || [];
+                for (var j = 0; j < stocks.length; j++) {
+                    var s = stocks[j] || {};
+                    var key = normCode(s.code) || ('N:' + String(s.name || ''));
+                    if (seen[key]) continue;
+                    seen[key] = 1;
+                    kept.push(s);
+                }
+                keptByName[String(b.name || '')] = kept;
+            }
+            return list.map(function (b) {
+                var nb = {};
+                for (var k in b) nb[k] = b[k];
+                nb.stock_list = keptByName[String(b.name || '')] || [];
+                return nb;
+            });
+        }
+
+        /** 股票最终涨停时间（秒级时间戳字符串），无效值排末尾（升序时最后展示） */
+        function lastTime(stock) {
+            var n = Number(stock && stock.last_limit_up_time);
+            return isFinite(n) && n > 0 ? n : Number.MAX_VALUE;
+        }
+
+        /** 股票板数备注：>1板用接口 high（如「4天3板」），缺失时回退「N连板」 */
+        function boardTag(stock) {
+            var lb = decodeLb(stock);
+            if (!(lb > 1)) return '';
+            var h = String((stock && stock.high) || '').trim();
+            if (h && h !== '首板') return '（' + h + '）';
+            return '（' + lb + '连板）';
+        }
+
+        /**
+         * 板块排序：概念名字典序，涨幅/涨停数按数值序。
+         * @param {Array} blocks 板块数组
+         * @param {string} key 排序字段 name|change|limit_up_num，省略用当前状态
+         * @param {boolean} desc 是否降序，省略用当前状态
+         */
+        function sortBlocks(blocks, key, desc) {
+            var k = key || state.sortKey;
+            var dir = (desc === undefined ? state.sortDesc : desc) ? -1 : 1;
+            return (blocks || []).slice().sort(function (a, b) {
+                if (k === 'name') {
+                    return String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'zh-CN') * dir;
+                }
+                var av = Number(a && a[k]) || 0, bv = Number(b && b[k]) || 0;
+                return (av - bv) * dir;
+            });
+        }
+
+        /** 板块涨幅文本：正数带 + 号，保留两位小数 */
+        function changeText(v) {
+            var n = Number(v) || 0;
+            return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+        }
+
+        /** 秒级时间戳 → 北京时间 HH:mm:ss（UTC+8 显式换算，不依赖浏览器时区） */
+        function tsToHMS(sec) {
+            var n = Number(sec);
+            if (!(n > 0)) return '—';
+            var d = new Date(n * 1000 + 8 * 3600 * 1000);
+            return isNaN(d.getTime()) ? '—' : d.toISOString().slice(11, 19);
+        }
+
+        /** 股票 hover tip 文本：涨停原因 + 首次/最终涨停时间 */
+        function tipText(s) {
+            var reason = String((s && s.reason_type) || '').trim();
+            return '涨停原因：' + (reason || '—')
+                + '\n首次涨停：' + tsToHMS(s && s.first_limit_up_time)
+                + '\n最终涨停：' + tsToHMS(s && s.last_limit_up_time);
+        }
+
+        /** 表头排序图标：仅当前排序列显示高亮箭头 */
+        function sortIcon(key) {
+            if (state.sortKey !== key) return '<span class="zt-sort-ico"></span>';
+            return '<span class="zt-sort-ico ' + (state.sortDesc ? 'down' : 'up') + ' active"></span>';
+        }
+
+        /** 生成汇总列表 HTML：表头 + 每板块一行（概念/涨幅/涨停数/去重优先级/股票列表） */
+        function renderHtml() {
+            var blocks = sortBlocks(applyDedup(blockTopData));
+            var html = '<div class="zt-sum-head">'
+                + '<div class="zt-sum-cell zt-sum-name" data-sort="name">概念' + sortIcon('name') + '</div>'
+                + '<div class="zt-sum-cell zt-sum-change" data-sort="change">概念涨幅' + sortIcon('change') + '</div>'
+                + '<div class="zt-sum-cell zt-sum-num" data-sort="limit_up_num">涨停数' + sortIcon('limit_up_num') + '</div>'
+                + '<div class="zt-sum-cell zt-sum-dedup">概念去重<span class="zt-dedup-switch' + (dedupOn ? ' on' : '') + '" data-dedup-switch="1"><i></i></span></div>'
+                + '<div class="zt-sum-cell zt-sum-stocks">股票列表</div>'
+                + '</div>';
+            for (var i = 0; i < blocks.length; i++) {
+                var b = blocks[i] || {};
+                var stocks = ((b.stock_list || []).slice()).sort(function (x, y) {
+                    return lastTime(x) - lastTime(y);
+                });
+                var names = '';
+                for (var j = 0; j < stocks.length; j++) {
+                    var s = stocks[j] || {};
+                    var tag = boardTag(s);
+                    var tip = esc(tipText(s)).replace(/\n/g, '&#10;');
+                    names += (j ? '、' : '') + '<span class="zt-sum-stock" data-tip="' + tip + '">' + esc(s.name) + '</span>'
+                        + (tag ? '<span class="zt-sum-tag">' + esc(tag) + '</span>' : '');
+                }
+                if (!names) names = '<span class="zt-sum-none">—</span>';
+                var ch = Number(b.change) || 0;
+                var bname = String(b.name || '');
+                html += '<div class="zt-sum-row">'
+                    + '<div class="zt-sum-cell zt-sum-name">' + esc(b.name) + '</div>'
+                    + '<div class="zt-sum-cell zt-sum-change ' + (ch > 0 ? 'up' : ch < 0 ? 'down' : '') + '">' + changeText(b.change) + '</div>'
+                    + '<div class="zt-sum-cell zt-sum-num">' + (Number(b.limit_up_num) || 0) + '</div>'
+                    + '<div class="zt-sum-cell zt-sum-dedup"><input class="zt-dedup-input" type="number" min="0" max="1000" step="1" value="' + getDedupLevel(bname) + '" data-name="' + esc(bname) + '" aria-label="概念去重优先级"></div>'
+                    + '<div class="zt-sum-cell zt-sum-stocks">' + names + '</div>'
+                    + '</div>';
+            }
+            if (!blocks.length) html += '<div class="zt-sum-empty">暂无最强风口数据</div>';
+            html += '<div class="zt-sum-foot">未标注连板的一律为首板</div>';
+            return html;
+        }
+
+        /** 从事件目标向上找带指定属性的元素（避免依赖 closest 的旧 WebView 兼容） */
+        function closestAttr(target, limit, attr) {
+            var t = target;
+            while (t && t !== limit && !(t.getAttribute && t.getAttribute(attr))) t = t.parentElement;
+            return (t && t !== limit) ? t : null;
+        }
+
+        /** 从事件目标向上找带指定 class 的元素 */
+        function closestClass(target, cls) {
+            var t = target;
+            while (t && t !== document) {
+                if (t.classList && t.classList.contains(cls)) return t;
+                t = t.parentElement;
+            }
+            return null;
+        }
+
+        /** 幂等创建全局 tip 容器（body 常驻，仅切换 display） */
+        function ensureTip() {
+            var tip = document.getElementById('ztStockTip');
+            if (!tip) {
+                tip = document.createElement('div');
+                tip.id = 'ztStockTip';
+                tip.className = 'zt-stock-tip';
+                document.body.appendChild(tip);
+            }
+            return tip;
+        }
+
+        /** tip 跟随鼠标：靠右/下越界时翻到反方向 */
+        function positionTip(tip, e) {
+            var x = e.clientX + 14, y = e.clientY + 14;
+            var w = tip.offsetWidth || 0, h = tip.offsetHeight || 0;
+            if (x + w > window.innerWidth - 8) x = Math.max(8, e.clientX - w - 14);
+            if (y + h > window.innerHeight - 8) y = Math.max(8, e.clientY - h - 14);
+            tip.style.left = x + 'px';
+            tip.style.top = y + 'px';
+        }
+
+        /** 汇总面板内委托股票名称 hover，显示涨停原因与首末涨停时间 */
+        function bindTip(panel) {
+            var tip = ensureTip();
+            panel.addEventListener('mouseover', function (e) {
+                var el = closestAttr(e.target, panel, 'data-tip');
+                if (!el) { tip.style.display = 'none'; return; }
+                tip.textContent = el.getAttribute('data-tip') || '';
+                tip.style.display = 'block';
+                positionTip(tip, e);
+            });
+            panel.addEventListener('mouseout', function (e) {
+                if (closestAttr(e.target, panel, 'data-tip')) tip.style.display = 'none';
+            });
+            panel.addEventListener('mousemove', function (e) {
+                if (tip.style.display === 'block') positionTip(tip, e);
+            });
+        }
+
+        /**
+         * 汇总模式下点击「查看全部」弹窗里的概念项时，先切回详细 tab。
+         * 捕获阶段先于原站处理器执行，保证原站随后滚动定位到概念卡片时内容可见。
+         */
+        function bindViewAllFallback() {
+            document.addEventListener('click', function (e) {
+                if (state.mode !== 'summary') return;
+                var item = closestClass(e.target, 'list-item-content');
+                if (item && closestClass(item, 'hxm-overlay')) {
+                    state.mode = 'detail';
+                    lsSet(MODE_KEY, state.mode);
+                    applyMode();
+                }
+            }, true);
+        }
+
+        /** 幂等注入：仅在最强风口内容容器存在时创建 tab 栏与汇总面板 */
+        function ensure() {
+            var body = document.querySelector('.body-wrapper');
+            if (!body || !body.querySelector('.block-cell-wrapper')) {
+                state.body = null; state.tabBar = null; state.panel = null;
+                return false;
+            }
+            var root = body.parentElement;
+            if (!root) return false;
+            var tabBar = null, panel = null, i;
+            for (i = 0; i < root.children.length; i++) {
+                if (root.children[i].classList.contains('zt-best-tabs')) tabBar = root.children[i];
+                if (root.children[i].classList.contains('zt-best-summary')) panel = root.children[i];
+            }
+            if (!tabBar) {
+                tabBar = document.createElement('div');
+                tabBar.className = 'zt-best-tabs';
+                tabBar.innerHTML = '<span class="zt-best-tab" data-mode="detail">详细</span>'
+                    + '<span class="zt-best-tab" data-mode="summary">汇总</span>';
+                root.insertBefore(tabBar, body);
+                tabBar.addEventListener('click', function (e) {
+                    var t = closestAttr(e.target, tabBar, 'data-mode');
+                    if (!t) return;
+                    state.mode = t.getAttribute('data-mode');
+                    lsSet(MODE_KEY, state.mode);
+                    applyMode();
+                    if (state.mode === 'summary') render();
+                });
+            }
+            if (!panel) {
+                panel = document.createElement('div');
+                panel.className = 'zt-best-summary';
+                root.insertBefore(panel, body.nextSibling);
+                // 路由切走会销毁注入节点，切回后新建的面板为空；失效签名以强制重建内容
+                state.sig = '';
+                bindTip(panel);
+                panel.addEventListener('click', function (e) {
+                    // 概念去重开关：切换后持久化并重建汇总
+                    var sw = closestAttr(e.target, panel, 'data-dedup-switch');
+                    if (sw) {
+                        setDedupOn(!dedupOn);
+                        state.sig = '';
+                        render();
+                        return;
+                    }
+                    var t = closestAttr(e.target, panel, 'data-sort');
+                    if (!t) return;
+                    var k = t.getAttribute('data-sort');
+                    if (state.sortKey === k) state.sortDesc = !state.sortDesc;
+                    else { state.sortKey = k; state.sortDesc = k !== 'name'; }
+                    state.sig = '';
+                    render();
+                });
+                // 去重级别输入：change（失焦/回车）时写缓存并重建，避免输入过程中频繁重渲染
+                panel.addEventListener('change', function (e) {
+                    var inp = e.target;
+                    if (!inp || !inp.classList || !inp.classList.contains('zt-dedup-input')) return;
+                    setDedupLevel(inp.getAttribute('data-name') || '', inp.value);
+                    state.sig = '';
+                    render();
+                });
+            }
+            state.body = body; state.tabBar = tabBar; state.panel = panel;
+            return true;
+        }
+
+        /** 应用当前模式：详细=原内容可见，汇总=新面板可见 */
+        function applyMode() {
+            if (!state.body || !state.panel || !state.tabBar) return;
+            var summary = state.mode === 'summary';
+            state.body.style.display = summary ? 'none' : '';
+            state.panel.style.display = summary ? '' : 'none';
+            Array.prototype.forEach.call(state.tabBar.children, function (t) {
+                if (t.getAttribute('data-mode') === state.mode) t.classList.add('active');
+                else t.classList.remove('active');
+            });
+        }
+
+        /** 数据版本或排序变化时才重建汇总 DOM，避免 MutationObserver 死循环 */
+        function render() {
+            if (!state.panel) return;
+            var sig = blockTopVersion + '|' + state.sortKey + '|' + state.sortDesc
+                + '|' + (dedupOn ? '1' : '0') + '|' + dedupVersion;
+            if (sig === state.sig) return;
+            state.sig = sig;
+            state.panel.innerHTML = renderHtml();
+        }
+
+        /** 由 applyUiOverrides 调用：注入 → 渲染 → 切模式 */
+        function sync() {
+            if (!ensure()) return;
+            render();
+            applyMode();
+        }
+
+        // 全局捕获：汇总模式下点击「查看全部」概念项时先切回详细（只绑定一次）
+        bindViewAllFallback();
+
+        return {
+            sync: sync, lastTime: lastTime, boardTag: boardTag, sortBlocks: sortBlocks,
+            changeText: changeText, tsToHMS: tsToHMS, tipText: tipText,
+            getMode: function () { return state.mode; }, setMode: function (m) {
+                state.mode = m === 'summary' ? 'summary' : 'detail';
+                lsSet(MODE_KEY, state.mode);
+                applyMode();
+            },
+            setSort: function (key, desc) {
+                state.sortKey = (key === 'name' || key === 'limit_up_num') ? key : 'change';
+                if (desc !== undefined) state.sortDesc = !!desc;
+                state.sig = '';
+            },
+            getSort: function () { return { key: state.sortKey, desc: state.sortDesc }; },
+            applyDedup: applyDedup, getDedupLevel: getDedupLevel, setDedupLevel: setDedupLevel,
+            setDedupOn: setDedupOn, isDedupOn: function () { return dedupOn; }
+        };
+    })();
+
+    /** 板块数据到货后延迟触发汇总刷新（与 Vue 渲染错开，避免竞态） */
+    function scheduleBestSummaryRender() {
+        setTimeout(function () { BestWindSummary.sync(); }, 80);
+    }
+
     // ---------- 筛选条件弹窗（自建独立 DOM：打开/关闭/应用全部自控，不依赖 vendor 弹层内部状态） ----------
     var FILTER_DIALOG_HTML = '<div class="zt-fd-head">筛选条件<span class="zt-fd-x" title="关闭并应用">×</span></div>'
         + '<div class="zt-pf-row"><span class="zt-pf-label">最后涨停</span>'
@@ -674,6 +1094,8 @@
             ensureFilterDialog();
             applyFilters();
             applyLadderColors();
+            // TODO55：最强风口详细/汇总子 tab（幂等注入 + 数据变化才重渲染）
+            BestWindSummary.sync();
         } catch (e) {
             console.warn('涨停聚焦UI适配失败:', e.message);
         }
@@ -682,7 +1104,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=25';
+        link.href = 'vendor/zt_ui_override.css?v=30';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -717,6 +1139,34 @@
                 if (!c) continue;
                 rowData[c] = r;
                 if (r.name) rowNameIndex[String(r.name).trim()] = c;
+            }
+        },
+        // TODO55 最强风口汇总诊断/单测入口
+        bestSummary: {
+            blocks: function () { return blockTopData; },
+            version: function () { return blockTopVersion; },
+            lastTime: BestWindSummary.lastTime,
+            boardTag: BestWindSummary.boardTag,
+            sortBlocks: BestWindSummary.sortBlocks,
+            changeText: BestWindSummary.changeText,
+            tsToHMS: BestWindSummary.tsToHMS,
+            tipText: BestWindSummary.tipText,
+            getMode: BestWindSummary.getMode,
+            setMode: BestWindSummary.setMode,
+            getSort: BestWindSummary.getSort,
+            setSort: BestWindSummary.setSort,
+            // TODO56 概念去重诊断/单测入口
+            dedup: {
+                apply: BestWindSummary.applyDedup,
+                getLevel: BestWindSummary.getDedupLevel,
+                setLevel: BestWindSummary.setDedupLevel,
+                setOn: BestWindSummary.setDedupOn,
+                isOn: BestWindSummary.isDedupOn
+            },
+            injectBlocks: function (blocks) {
+                blockTopData = blocks || [];
+                blockTopVersion++;
+                BestWindSummary.sync();
             }
         }
     };

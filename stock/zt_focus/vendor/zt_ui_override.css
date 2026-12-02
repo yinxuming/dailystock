@@ -533,3 +533,259 @@ body.zt-fenshi-open .zt-mini-strip {
 .board-ladder .ladder-wrapper[data-zt-h="12"] {
     background: #f7ecef !important;
 }
+
+/* ===== TODO55 最强风口：详细/汇总子 tab + 汇总列表 =====
+   tab 栏与汇总面板由适配器旁注入 .body-wrapper 两侧，原站 vendor 不改 */
+.zt-best-tabs {
+    display: flex;
+    align-items: center;
+    height: .72rem;
+    padding: 0 .24rem;
+    background: #fff;
+    border-bottom: 1px solid #f0f0f0;
+    box-sizing: border-box;
+}
+
+.zt-best-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    height: 100%;
+    padding: 0 .28rem;
+    font-size: .26rem;
+    color: #666;
+    cursor: pointer;
+    user-select: none;
+}
+
+.zt-best-tab.active {
+    color: #e93030;
+    font-weight: 600;
+}
+
+.zt-best-tab.active::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: .08rem;
+    transform: translateX(-50%);
+    width: .4rem;
+    height: .05rem;
+    border-radius: .03rem;
+    background: #e93030;
+}
+
+.zt-best-summary {
+    background: #fff;
+    padding-bottom: .3rem;
+}
+
+.zt-sum-head,
+.zt-sum-row {
+    display: flex;
+    align-items: stretch;
+    box-sizing: border-box;
+    border-bottom: 1px solid #f0f0f0;
+}
+
+/* TODO56：内容字号对齐涨停池列表（14px = .28rem，rem 基准 50px） */
+.zt-sum-head {
+    min-height: .66rem;
+    background: #fafafa;
+    color: #999;
+    font-size: .24rem;
+}
+
+.zt-sum-row {
+    min-height: .66rem;
+    font-size: .28rem;
+    color: #333;
+}
+
+.zt-sum-row:nth-child(even) {
+    background: #fcfcfc;
+}
+
+.zt-sum-cell {
+    padding: .14rem .08rem;
+    box-sizing: border-box;
+    word-break: break-all;
+}
+
+/* TODO56：表头列名与排序图标同列同排，不换行 */
+.zt-sum-head .zt-sum-cell[data-sort] {
+    white-space: nowrap;
+    word-break: normal;
+}
+
+.zt-sum-name {
+    flex: 0 0 2.4rem;
+    width: 2.4rem;
+    font-weight: 600;
+}
+
+.zt-sum-change {
+    flex: 0 0 1.55rem;
+    width: 1.55rem;
+}
+
+.zt-sum-num {
+    flex: 0 0 1.15rem;
+    width: 1.15rem;
+    color: #e93030;
+    font-weight: 600;
+}
+
+.zt-sum-dedup {
+    flex: 0 0 1.6rem;
+    width: 1.6rem;
+}
+
+.zt-sum-stocks {
+    flex: 1 1 auto;
+    min-width: 0;
+    line-height: .4rem;
+}
+
+.zt-sum-head .zt-sum-cell[data-sort] {
+    cursor: pointer;
+}
+
+.zt-sum-head .zt-sum-cell[data-sort]:active {
+    background: #f0f0f0;
+}
+
+.zt-sum-change.up {
+    color: #e93030;
+}
+
+.zt-sum-change.down {
+    color: #090;
+}
+
+/* 多板备注：红色括号小板数，与参考图一致 */
+.zt-sum-tag {
+    color: #e93030;
+    margin-left: .02rem;
+}
+
+/* TODO56 概念去重开关：开启红色，关闭灰色 */
+.zt-dedup-switch {
+    display: inline-block;
+    position: relative;
+    width: .5rem;
+    height: .28rem;
+    margin-left: .06rem;
+    border-radius: .14rem;
+    background: #ccc;
+    vertical-align: middle;
+    cursor: pointer;
+    transition: background .2s;
+}
+
+.zt-dedup-switch.on {
+    background: #e93030;
+}
+
+.zt-dedup-switch i {
+    position: absolute;
+    top: .03rem;
+    left: .03rem;
+    width: .22rem;
+    height: .22rem;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform .2s;
+}
+
+.zt-dedup-switch.on i {
+    transform: translateX(.22rem);
+}
+
+/* 概念去重优先级输入：0-1000，默认 0 */
+.zt-dedup-input {
+    width: .9rem;
+    height: .38rem;
+    padding: 0 .04rem;
+    border: 1px solid #ddd;
+    border-radius: .04rem;
+    font-size: .24rem;
+    text-align: center;
+    color: #333;
+    background: #fff;
+    outline: none;
+}
+
+.zt-dedup-input:focus {
+    border-color: #e93030;
+}
+
+.zt-sum-none {
+    color: #bbb;
+}
+
+.zt-sort-ico {
+    display: inline-block;
+    position: relative;
+    width: .16rem;
+    height: .24rem;
+    margin-left: .06rem;
+    vertical-align: middle;
+}
+
+.zt-sort-ico::before,
+.zt-sort-ico::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    border-left: .06rem solid transparent;
+    border-right: .06rem solid transparent;
+}
+
+.zt-sort-ico::before {
+    top: .01rem;
+    border-bottom: .08rem solid #ccc;
+}
+
+.zt-sort-ico::after {
+    bottom: .01rem;
+    border-top: .08rem solid #ccc;
+}
+
+.zt-sort-ico.up::before {
+    border-bottom-color: #e93030;
+}
+
+.zt-sort-ico.down::after {
+    border-top-color: #e93030;
+}
+
+.zt-sum-empty,
+.zt-sum-foot {
+    padding: .18rem .2rem;
+    font-size: .2rem;
+    color: #999;
+    text-align: center;
+}
+
+/* 股票名称 hover tip：跟随鼠标显示涨停原因与首末涨停时间 */
+.zt-sum-stock {
+    cursor: help;
+}
+
+.zt-stock-tip {
+    position: fixed;
+    z-index: 1200;
+    display: none;
+    max-width: 5.6rem;
+    padding: .12rem .18rem;
+    background: rgba(28, 28, 28, .94);
+    color: #fff;
+    font-size: .22rem;
+    line-height: .36rem;
+    border-radius: .06rem;
+    white-space: pre-line;
+    word-break: break-all;
+    pointer-events: none;
+    box-shadow: 0 .04rem .18rem rgba(0, 0, 0, .28);
+}

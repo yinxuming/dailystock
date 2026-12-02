@@ -119,5 +119,83 @@ const prefs = F.getPrefs();
 assert('默认偏好含全部条件键', ['timeStart', 'timeEnd', 'types', 'lbMin', 'lbMax', 'mvMin', 'mvMax']
     .every(k => k in prefs) && Array.isArray(prefs.types));
 
+// ---------- TODO55 最强风口汇总：排序 / 板数备注 / 涨幅格式 / 数据缓存 ----------
+const B = F.bestSummary;
+const BLOCKS = [
+    { name: '华为概念', change: 2.93, limit_up_num: 15, stock_list: [] },
+    { name: '算力', change: 1.2, limit_up_num: 6, stock_list: [] },
+    { name: '机器人概念', change: -0.5, limit_up_num: 5, stock_list: [] }
+];
+assert('暴露 bestSummary 诊断入口', !!B && typeof B.sortBlocks === 'function');
+assert('涨停数降序', B.sortBlocks(BLOCKS, 'limit_up_num', true).map(b => b.name).join(',') === '华为概念,算力,机器人概念');
+assert('概念涨幅升序', B.sortBlocks(BLOCKS, 'change', false).map(b => b.name).join(',') === '机器人概念,算力,华为概念');
+assert('概念名按中文排序', B.sortBlocks(BLOCKS, 'name', false).map(b => b.name).join(',') === '华为概念,机器人概念,算力');
+assert('排序不修改原数组', BLOCKS[0].name === '华为概念');
+assert('最终涨停时间升序（秒级时间戳）', B.lastTime({ last_limit_up_time: '100' }) < B.lastTime({ last_limit_up_time: '200' }));
+assert('无效时间排末尾', B.lastTime({}) === Number.MAX_VALUE);
+assert('首板无括号备注', B.boardTag({ high: '首板', high_days_value: 65537 }) === '');
+assert('多板备注取 high 描述', B.boardTag({ high: '4天3板', high_days_value: 196612 }) === '（4天3板）');
+assert('多板无 high 回退 N连板', B.boardTag({ high_days_value: 196612 }) === '（3连板）');
+assert('涨幅正数带加号', B.changeText(2.93) === '+2.93%');
+assert('涨幅负数保留符号', B.changeText(-0.0728) === '-0.07%');
+B.injectBlocks(BLOCKS);
+assert('injectBlocks 后板块缓存可读', B.blocks().length === BLOCKS.length && B.version() > 0);
+
+// ---------- TODO56 概念去重：优先级 / 本地级别 / 开关 ----------
+const D = B.dedup;
+assert('暴露 dedup 诊断入口', !!D && typeof D.apply === 'function');
+assert('概念去重默认开启', D.isOn() === true);
+assert('概念去重级别默认为0', D.getLevel('去重测试概念A') === 0);
+assert('设置级别后可读', D.setLevel('去重测试概念A', 5) === 5 && D.getLevel('去重测试概念A') === 5);
+assert('级别上限截断为1000', D.setLevel('去重测试概念A', 9999) === 1000 && D.getLevel('去重测试概念A') === 1000);
+assert('负数按0处理', D.setLevel('去重测试概念A', -3) === 0);
+assert('设置0清除级别（默认值不存储）', D.getLevel('去重测试概念A') === 0);
+
+const DUP_BLOCKS = [
+    { name: '低优先', change: 9, limit_up_num: 20, stock_list: [{ code: '000002', name: '股2' }, { code: '000003', name: '股3' }] },
+    { name: '高优先', change: 1, limit_up_num: 2, stock_list: [{ code: '000001', name: '股1' }, { code: '000002', name: '股2' }] }
+];
+D.setLevel('高优先', 10);
+const deduped = D.apply(DUP_BLOCKS);
+assert('高优先级概念先保留全部股票', deduped[1].stock_list.length === 2);
+assert('低优先级概念剔除重复股票', deduped[0].stock_list.length === 1 && deduped[0].stock_list[0].code === '000003');
+assert('去重不改动原数组', DUP_BLOCKS[0].stock_list.length === 2);
+const SAME_LEVEL = [
+    { name: '涨幅低', change: 1, limit_up_num: 99, stock_list: [{ code: '000002', name: '股2' }] },
+    { name: '涨幅高', change: 5, limit_up_num: 1, stock_list: [{ code: '000002', name: '股2' }, { code: '000001', name: '股1' }] }
+];
+const sameResult = D.apply(SAME_LEVEL);
+assert('同级别按涨幅高者优先去重', sameResult[1].stock_list.length === 2 && sameResult[0].stock_list.length === 0);
+D.setOn(false);
+const raw = D.apply(DUP_BLOCKS);
+assert('关闭去重后保留全部股票', raw[0].stock_list.length === 2 && raw[1].stock_list.length === 2);
+D.setOn(true);
+assert('重新开启去重', D.isOn() === true);
+D.setLevel('高优先', 0);
+
+// ---------- 股票 hover tip：时间格式与文本 ----------
+assert('秒级时间戳转北京 HH:mm:ss', /^\d{2}:\d{2}:\d{2}$/.test(B.tsToHMS(1796175792)));
+assert('非法时间戳返回占位', B.tsToHMS('') === '—' && B.tsToHMS(null) === '—');
+const TIP = B.tipText({ reason_type: '封装基板+PCB', first_limit_up_time: '1796175792', last_limit_up_time: '1796182140' });
+assert('tip 含涨停原因', TIP.indexOf('涨停原因：封装基板+PCB') === 0);
+assert('tip 含首次与最终涨停时间', TIP.indexOf('\n首次涨停：') > 0 && TIP.indexOf('\n最终涨停：') > 0);
+assert('tip 原因缺失显示占位', B.tipText({}).indexOf('涨停原因：—') === 0);
+assert('暴露 setMode 诊断入口', typeof B.setMode === 'function');
+
+// ---------- TODO58 去重优先级跟随当前列表排序字段 ----------
+assert('默认按概念涨幅降序排列', B.getSort().key === 'change' && B.getSort().desc === true);
+const SORT_BLOCKS = [
+    { name: '涨幅高涨停少', change: 10, limit_up_num: 2, stock_list: [{ code: '000002', name: '股2' }] },
+    { name: '涨幅低涨停多', change: 1, limit_up_num: 20, stock_list: [{ code: '000002', name: '股2' }, { code: '000001', name: '股1' }] }
+];
+B.setSort('change', true);
+const byChange = D.apply(SORT_BLOCKS);
+assert('按涨幅排序时涨幅高者优先保留', byChange[0].stock_list.length === 1 && byChange[1].stock_list.length === 1);
+B.setSort('limit_up_num', true);
+const byNum = D.apply(SORT_BLOCKS);
+assert('按涨停数排序时涨停多者优先保留', byNum[0].stock_list.length === 0 && byNum[1].stock_list.length === 2);
+B.setSort('change', true);
+assert('排序状态可切回默认', B.getSort().key === 'change' && B.getSort().desc === true);
+
 console.log('\n结果: ' + passed + ' 通过, ' + failed + ' 失败');
 process.exitCode = failed ? 1 : 0;
