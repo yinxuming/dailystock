@@ -1050,8 +1050,7 @@
             if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
 
             // 打板预警：保留原节点及其 .board-message（Vue 持续刷新列表），
-            // 去掉自定义标题与包裹层，让原站预警 Swiper 列表直接展示并滚动；
-            // 移到第3个数据卡「涨停打开」后面。
+            // 去掉自定义标题与包裹层；移到 6 个数据卡最后并撑满剩余空白区域。
             var wrap = document.querySelector('.swiper-card .swiper-wrapper');
             var warn = document.querySelector('.boardWran-box');
             if (wrap && warn) {
@@ -1063,14 +1062,13 @@
                     warn.insertBefore(msg, body);
                     if (body.parentNode) body.parentNode.removeChild(body);
                 }
-                if (!warn.classList.contains('zt-warning-cell')) {
-                    warn.classList.add('zt-warning-cell');
-                    var cells = wrap.querySelectorAll('.cell-wrapper');
-                    if (cells.length >= 3 && cells[2].parentNode) {
-                        cells[2].parentNode.insertBefore(warn, cells[2].nextSibling);
-                    }
+                // 位置：始终跟在最后一个数据卡后（Vue 重渲染后也能纠正）
+                var cells = wrap.querySelectorAll('.cell-wrapper');
+                var lastCell = cells.length ? cells[cells.length - 1] : null;
+                if (lastCell && lastCell.parentNode && warn.previousElementSibling !== lastCell) {
+                    lastCell.parentNode.insertBefore(warn, lastCell.nextSibling);
                 }
-                // 预警改为多行列表，禁用原站 swiper 的 transform 翻动，避免列表跳变
+                // 预警改为多列列表，禁用原站 swiper 的 transform 翻动，避免列表跳变
                 if (msg && !msg.__ztWarnListMode) {
                     var swc = msg.querySelector('.swiper-container');
                     if (swc && swc.swiper && swc.swiper.autoplay) {
@@ -1078,10 +1076,17 @@
                     }
                     msg.__ztWarnListMode = true;
                 }
-                // 消息流：新消息追加到底部后滚动到最底，旧消息依次向上顶出，
-                // 满屏时最新一条始终完整显示在底部。
-                if (msg && msg.scrollHeight > msg.clientHeight) {
-                    msg.scrollTop = msg.scrollHeight;
+                // 多列网格：按卡片高度算每列条数，最早在左列顶部、最新在右列底部
+                if (msg) {
+                    var wrapperEl = msg.querySelector('.swiper-wrapper');
+                    if (wrapperEl) {
+                        var slide = wrapperEl.querySelector('.swiper-slide');
+                        var rowH = slide ? (slide.offsetHeight || 18) : 18;
+                        var rows = Math.max(1, Math.floor((msg.clientHeight || 90) / Math.max(rowH, 1)));
+                        wrapperEl.style.setProperty('--zt-warn-rows', String(rows));
+                    }
+                    // 多列时滚到最右，保证最新一条可见
+                    if (msg.scrollWidth > msg.clientWidth) msg.scrollLeft = msg.scrollWidth;
                 }
             }
 
@@ -1104,7 +1109,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=30';
+        link.href = 'vendor/zt_ui_override.css?v=32';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {

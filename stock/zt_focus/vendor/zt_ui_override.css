@@ -75,13 +75,14 @@ html[theme-mode="black"] body {
     display: none !important;
 }
 
-/* 打板预警：去图片和标题，原站预警列表直接铺满卡片滚动展示 */
+/* 打板预警：去图片和标题，放到 6 个数据卡最后并撑满剩余空白区域 */
 .boardWran-box {
-    margin: 0 .08rem .14rem 0 !important;
+    margin: 0 0 .14rem 0 !important;
     height: 1.9rem !important;
-    min-width: 4.1rem !important;
-    width: 4.1rem !important;
-    max-width: 4.1rem !important;
+    min-width: 2rem !important;
+    width: auto !important;
+    max-width: none !important;
+    flex: 1 1 auto !important;
     padding: 0 !important;
     border: 1px solid #f0d8d8 !important;
     border-radius: .28rem !important;
@@ -99,14 +100,15 @@ html[theme-mode="black"] body {
     display: none !important;
 }
 
-/* 打板预警：恢复 slide 的块级布局，每条预警独占一行，垂直列表在卡片内滚动 */
+/* 打板预警：多列网格按列填充，最早在左列顶部、最新在右列底部 */
 .boardWran-box .board-message {
     width: 100% !important;
     margin: 0 !important;
-    padding-left: 10px !important;
+    padding: .04rem 10px !important;
     box-sizing: border-box !important;
     height: 100% !important;
-    overflow-y: auto !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
     text-align: left !important;
     color: #e93030 !important;
 }
@@ -117,14 +119,23 @@ html[theme-mode="black"] body {
 
 .boardWran-box .board-message .swiper-container,
 .boardWran-box .board-message .swiper-wrapper {
-    height: auto !important;
-    display: block !important;
+    height: 100% !important;
+    display: grid !important;
+    grid-auto-flow: column !important;
+    grid-template-rows: repeat(var(--zt-warn-rows, 6), auto) !important;
+    grid-auto-columns: minmax(2.6rem, auto) !important;
+    gap: 0 .14rem !important;
+    align-content: start !important;
+    transform: none !important;
+    width: max-content !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
     overflow: visible !important;
 }
 
 .boardWran-box .board-message .swiper-slide {
     display: block !important;
-    width: 100% !important;
+    width: auto !important;
     height: auto !important;
     min-height: 0 !important;
     padding: 0 !important;
