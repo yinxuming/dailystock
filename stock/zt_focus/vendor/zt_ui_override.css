@@ -126,11 +126,16 @@ html[theme-mode="black"] body {
     grid-auto-columns: minmax(2.6rem, auto) !important;
     gap: 0 .14rem !important;
     align-content: start !important;
-    transform: none !important;
     width: max-content !important;
     margin-left: 0 !important;
     margin-right: 0 !important;
     overflow: visible !important;
+}
+
+/* 禁用原站 swiper 位移；倒序由适配器按消息时间重排 DOM，避免旋转导致文字倒置 */
+.boardWran-box .board-message .swiper-container,
+.boardWran-box .board-message .swiper-wrapper {
+    transform: none !important;
 }
 
 .boardWran-box .board-message .swiper-slide {
@@ -140,6 +145,54 @@ html[theme-mode="black"] body {
     min-height: 0 !important;
     padding: 0 !important;
     margin: 1px 0 !important;
+}
+
+/* 多列之间虚线分隔：非首列每项左侧虚线，行间连成竖线 */
+.boardWran-box .board-message .swiper-slide.zt-warn-col-sep {
+    border-left: 1px dashed #f0d8d8 !important;
+    padding-left: .12rem !important;
+}
+
+/* TODO62：原站预警卡隐藏必须用 class + !important，内联 display:none 会被原站 display:block!important 覆盖 */
+.boardWran-box.zt-warn-hidden {
+    display: none !important;
+}
+
+/* ===== TODO62 打板预警自建容器：直接消费 change 接口数据 ===== */
+.zt-warning-box {
+    flex: 1 1 auto !important;
+    min-width: 2rem !important;
+    height: 1.9rem !important;
+    margin: 0 0 .14rem 0 !important;
+    padding: .06rem 10px !important;
+    box-sizing: border-box !important;
+    border: 1px solid #f0d8d8 !important;
+    border-radius: .28rem !important;
+    background: #fff !important;
+    box-shadow: 0 2px 10px rgba(233, 48, 48, .08) !important;
+    overflow: hidden !important;
+    display: grid !important;
+    grid-auto-flow: column !important;
+    grid-template-rows: repeat(var(--zt-warn-rows, 4), auto) !important;
+    grid-auto-columns: minmax(2.8rem, auto) !important;
+    gap: 0 .14rem !important;
+    align-content: start !important;
+    color: #e93030 !important;
+    font-size: .22rem !important;
+    line-height: .28rem !important;
+}
+
+.zt-warn-item {
+    white-space: nowrap !important;
+}
+
+.zt-warn-item.zt-warn-col-sep {
+    border-left: 1px dashed #f0d8d8 !important;
+    padding-left: .12rem !important;
+}
+
+.zt-warn-empty {
+    color: #999 !important;
 }
 
 .boardWran-box .board-message .board-item,

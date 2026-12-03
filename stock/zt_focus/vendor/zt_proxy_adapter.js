@@ -143,6 +143,12 @@
                         blockTopVersion++;
                         scheduleBestSummaryRender();
                     }
+                    // TODO62：实时异动 change 接口整块缓存，自建预警容器直接消费，不依赖原站 Vue DOM
+                    if (url.indexOf('/limit_up/change') >= 0) {
+                        warningData = d.data.slice();
+                        warningVersion++;
+                        scheduleWarningRender();
+                    }
                     list = [];
                     for (var b = 0; b < d.data.length; b++) {
                         var sl = d.data[b] && d.data[b].stock_list;
@@ -305,6 +311,10 @@
     /** TODO55 最强风口板块级缓存：block_top 的 data 数组（板块含 name/change/limit_up_num/stock_list） */
     var blockTopData = [];
     var blockTopVersion = 0;
+
+    /** TODO62 打板预警接口缓存：change 接口原始行数组（code/name/type/time，秒级时间戳） */
+    var warningData = [];
+    var warningVersion = 0;
 
     /** localStorage 安全读写（隐私模式/独立域下禁用时静默降级） */
     function lsGet(key) {
@@ -941,6 +951,107 @@
         setTimeout(function () { BestWindSummary.sync(); }, 80);
     }
 
+    // ---------- TODO62 打板预警：接口数据自建容器 ----------
+    /**
+     * 打板预警容器：直接消费 change 接口缓存，按时间降序渲染，最新一条在左列顶部。
+     * 原站 .boardWran-box 仅隐藏（DOM 保留供 Vue 继续刷新），本容器完全自控。
+     */
+    var WarningBoard = (function () {
+        var state = { box: null, rows: 4, sig: '' };
+
+        /** HTML 转义 */
+        function esc(s) {
+            return String(s === null || s === undefined ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        /** 秒级时间戳 → 北京时间 HH:mm:ss（UTC+8 显式换算） */
+        function hms(sec) {
+            var n = Number(sec);
+            if (!(n > 0)) return '--:--:--';
+            var d = new Date(n * 1000 + 8 * 3600 * 1000);
+            return isNaN(d.getTime()) ? '--:--:--' : d.toISOString().slice(11, 19);
+        }
+
+        /** 异动类型文案 */
+        function typeText(t) {
+            return t === 'FIRST_LIMIT' ? '首次涨停'
+                : t === 'LIMIT_BACK' ? '涨停回封'
+                    : t === 'LIMIT_FAILED' ? '涨停炸板' : String(t || '异动');
+        }
+
+        /** 按接口 time 降序排列，最新一条在最前（左列顶部） */
+        function rows() {
+            return warningData.slice().sort(function (a, b) {
+                return (Number(b && b.time) || 0) - (Number(a && a.time) || 0);
+            });
+        }
+
+        /** 渲染条目：HH:mm:ss【类型】名称；非首列加虚线分隔 */
+        function renderHtml() {
+            var list = rows();
+            var html = '';
+            for (var i = 0; i < list.length; i++) {
+                var r = list[i];
+                html += '<div class="zt-warn-item' + (i >= state.rows ? ' zt-warn-col-sep' : '') + '">'
+                    + hms(r.time) + '【' + typeText(r.type) + '】' + esc(r.name) + '</div>';
+            }
+            if (!list.length) html = '<div class="zt-warn-empty">暂无打板预警</div>';
+            return html;
+        }
+
+        /** 幂等注入：有接口数据时隐藏原站卡并放置自建容器；无数据则回退原站卡避免双空卡 */
+        function ensure() {
+            var wrap = document.querySelector('.swiper-card .swiper-wrapper');
+            if (!wrap) return false;
+            var origin = document.querySelector('.boardWran-box');
+            var cells = wrap.querySelectorAll('.cell-wrapper');
+            var lastCell = cells.length ? cells[cells.length - 1] : null;
+            var box = document.querySelector('.zt-warning-box');
+            if (!warningData.length) {
+                if (origin) origin.classList.remove('zt-warn-hidden');
+                if (box && box.parentNode) box.parentNode.removeChild(box);
+                state.box = null;
+                return false;
+            }
+            if (origin) origin.classList.add('zt-warn-hidden');
+            if (!box) {
+                box = document.createElement('div');
+                box.className = 'zt-warning-box';
+                wrap.appendChild(box);
+            }
+            if (lastCell && box.previousElementSibling !== lastCell) {
+                lastCell.parentNode.insertBefore(box, lastCell.nextSibling);
+            }
+            state.box = box;
+            return true;
+        }
+
+        /** 按容器高度估算每列条数并渲染（数据版本/列数变化才重建） */
+        function render() {
+            if (!state.box) return;
+            state.rows = Math.max(1, Math.floor((state.box.clientHeight || 90) / 22));
+            state.box.style.setProperty('--zt-warn-rows', String(state.rows));
+            var sig = warningVersion + '|' + state.rows;
+            if (sig === state.sig) return;
+            state.sig = sig;
+            state.box.innerHTML = renderHtml();
+        }
+
+        function sync() {
+            if (!ensure()) return;
+            render();
+        }
+
+        return { sync: sync, rows: rows, hms: hms, typeText: typeText };
+    })();
+
+    /** 预警数据到货后延迟刷新（与 Vue 渲染错开） */
+    function scheduleWarningRender() {
+        setTimeout(function () { WarningBoard.sync(); }, 80);
+    }
+
     // ---------- 筛选条件弹窗（自建独立 DOM：打开/关闭/应用全部自控，不依赖 vendor 弹层内部状态） ----------
     var FILTER_DIALOG_HTML = '<div class="zt-fd-head">筛选条件<span class="zt-fd-x" title="关闭并应用">×</span></div>'
         + '<div class="zt-pf-row"><span class="zt-pf-label">最后涨停</span>'
@@ -1076,17 +1187,50 @@
                     }
                     msg.__ztWarnListMode = true;
                 }
-                // 多列网格：按卡片高度算每列条数，最早在左列顶部、最新在右列底部
+                // 多列网格：按卡片高度算每列条数；倒序显示（最新在左列顶部）
                 if (msg) {
                     var wrapperEl = msg.querySelector('.swiper-wrapper');
                     if (wrapperEl) {
-                        var slide = wrapperEl.querySelector('.swiper-slide');
-                        var rowH = slide ? (slide.offsetHeight || 18) : 18;
+                        var slides = wrapperEl.querySelectorAll('.swiper-slide');
+                        var rowH = slides.length ? (slides[0].offsetHeight || 18) : 18;
                         var rows = Math.max(1, Math.floor((msg.clientHeight || 90) / Math.max(rowH, 1)));
                         wrapperEl.style.setProperty('--zt-warn-rows', String(rows));
+                        // 倒序：按消息内 HH:MM:SS 比较，把末尾较新的消息移到最前
+                        // （只移动末尾新增项，不整体反转，避免 Vue 追加后顺序错乱）
+                        function warnTime(el) {
+                            var m = String((el && el.textContent) || '').match(/\d{2}:\d{2}:\d{2}/);
+                            return m ? m[0] : '';
+                        }
+                        var arr = Array.prototype.slice.call(wrapperEl.children);
+                        var needSort = false;
+                        for (var k = 1; k < arr.length; k++) {
+                            var pt = warnTime(arr[k - 1]), ct = warnTime(arr[k]);
+                            if (pt && ct && pt < ct) { needSort = true; break; }
+                        }
+                        function byTimeDesc(a, b) {
+                            var ta = warnTime(a), tb = warnTime(b);
+                            if (ta && tb) return ta < tb ? 1 : (ta > tb ? -1 : 0);
+                            return 0;
+                        }
+                        if (needSort) {
+                            arr.sort(byTimeDesc);
+                            for (var n = 0; n < arr.length; n++) wrapperEl.appendChild(arr[n]);
+                            // Vue 可能在本次排序后异步把新消息插回末尾，延迟补排一次
+                            setTimeout(function () {
+                                var arr2 = Array.prototype.slice.call(wrapperEl.children);
+                                arr2.sort(byTimeDesc);
+                                for (var m = 0; m < arr2.length; m++) wrapperEl.appendChild(arr2[m]);
+                            }, 150);
+                        }
+                        // 列分隔：DOM 已按时间降序，首列（最新）不加，其余列左侧虚线
+                        var sortedSlides = wrapperEl.querySelectorAll('.swiper-slide');
+                        for (var si = 0; si < sortedSlides.length; si++) {
+                            if (si >= rows) sortedSlides[si].classList.add('zt-warn-col-sep');
+                            else sortedSlides[si].classList.remove('zt-warn-col-sep');
+                        }
                     }
-                    // 多列时滚到最右，保证最新一条可见
-                    if (msg.scrollWidth > msg.clientWidth) msg.scrollLeft = msg.scrollWidth;
+                    // 最新在最左，滚动保持在左端
+                    if (msg.scrollLeft > 0) msg.scrollLeft = 0;
                 }
             }
 
@@ -1101,6 +1245,8 @@
             applyLadderColors();
             // TODO55：最强风口详细/汇总子 tab（幂等注入 + 数据变化才重渲染）
             BestWindSummary.sync();
+            // TODO62：打板预警自建容器只在接口数据到达时由 scheduleWarningRender 调用，
+            // 不放进 MutationObserver 主流程，避免 DOM 写入触发观察器造成页面无响应。
         } catch (e) {
             console.warn('涨停聚焦UI适配失败:', e.message);
         }
@@ -1109,7 +1255,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=32';
+        link.href = 'vendor/zt_ui_override.css?v=38';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -1172,6 +1318,17 @@
                 blockTopData = blocks || [];
                 blockTopVersion++;
                 BestWindSummary.sync();
+            }
+        },
+        // TODO62 打板预警自建容器诊断/单测入口
+        warning: {
+            rows: WarningBoard.rows,
+            hms: WarningBoard.hms,
+            typeText: WarningBoard.typeText,
+            inject: function (list) {
+                warningData = list || [];
+                warningVersion++;
+                WarningBoard.sync();
             }
         }
     };
