@@ -275,32 +275,108 @@ const Fupan = (function () {
     }
 
     /**
+     * 本地日期格式化 YYYY-MM-DD（不用 toISOString，避免时区把本地日期错移一天）
+     * @param {Date} d 日期对象
+     * @returns {string} YYYY-MM-DD
+     */
+    function localDateStr(d) {
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+            + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    /**
+     * 最近一个"已定型"交易日（与后端 fetch.expected_trade_date 同口径，TODO63）
+     * 当日为交易日且已过 15:00 → 当日；否则（周末/节假日/未收盘）向前追溯 1 个交易日。
+     * @param {Date} now 当前时间
+     * @param {(d: Date) => boolean} isTradeDay 交易日判定（已加载交易日历时含节假日）
+     * @returns {string} YYYY-MM-DD
+     */
+    function latestSettledTradeDate(now, isTradeDay) {
+        if (isTradeDay(now) && now.getHours() >= 15) return localDateStr(now);
+        const cur = new Date(now.getTime());
+        for (let i = 0; i < 10; i++) {
+            cur.setDate(cur.getDate() - 1);
+            if (isTradeDay(cur)) return localDateStr(cur);
+        }
+        return localDateStr(now);  // 极端兜底：日历异常时不返回空
+    }
+
+    /**
+     * 手动采集前置判定（纯函数，供单测）：先判最近交易日缓存，再判当前日期
+     * 与后端 TODO63 保持一致：缓存缺失（含无法确认）→ 触发补采；缓存存在且非交易日 → 提示无需采集。
+     * @param {Date} now 当前时间
+     * @param {(d: Date) => boolean} isTradeDay 交易日判定
+     * @param {string[]|null} cachedDates GitHub 缓存中的交易日列表（null=无法确认）
+     * @returns {{today:string, latest:string, cached:boolean, action:string}}
+     *          action: backfill / nonTradeDay / beforeClose / verifyToday
+     */
+    function decideManualCollect(now, isTradeDay, cachedDates) {
+        const today = localDateStr(now);
+        const latest = latestSettledTradeDate(now, isTradeDay);
+        const cached = !!(cachedDates && cachedDates.indexOf(latest) >= 0);
+        if (!cached) return { today, latest, cached, action: 'backfill' };
+        if (!isTradeDay(now)) return { today, latest, cached, action: 'nonTradeDay' };
+        if (now.getHours() < 15) return { today, latest, cached, action: 'beforeClose' };
+        return { today, latest, cached, action: 'verifyToday' };
+    }
+
+    /**
      * 手动触发私有仓库复盘采集工作流
-     * 主流程：交易日+收盘判断 → 当日数据完整性判断 → PAT校验 → workflow_dispatch
+     * 主流程：判定最近已定型交易日 → 无缓存先补采（不拦周末/未收盘）→
+     *         有缓存才判非交易日/未收盘 → 当日完整性判断 → workflow_dispatch
      * PAT 获取/持久化/失效清除统一由 GhDispatch 处理（与竞价、营业部缓存等手动按钮共用）。
      */
     async function handleManualCollect() {
+        // 1. 交易日判定：优先用交易日历（含节假日），不可用时降级按周末过滤
+        let isTradeDay = d => { const wd = d.getDay(); return wd !== 0 && wd !== 6; };
+        try {
+            if (typeof TradingCalendar !== 'undefined' && TradingCalendar.ensureHolidaysLoaded) {
+                await TradingCalendar.ensureHolidaysLoaded();
+                isTradeDay = d => TradingCalendar.isTradingDay(d);
+            }
+        } catch (e) { /* 日历加载失败：降级周末过滤 */ }
+        // 2. 取 GitHub 静态缓存的交易日列表（强制重拉，失败则用本机缓存；两者都失败=无法确认）
+        let cachedDates = null;
+        try {
+            const summary = await FupanData.getSummary(true);
+            cachedDates = (summary.days || []).map(d => d.date);
+        } catch (e) {
+            try {
+                const summary = await FupanData.getSummary();
+                cachedDates = (summary.days || []).map(d => d.date);
+            } catch (e2) { cachedDates = null; }
+        }
         const now = new Date();
-        const dow = now.getDay();
-        if (dow === 0 || dow === 6) {
+        const decision = decideManualCollect(now, isTradeDay, cachedDates);
+
+        // 3. 最近交易日无缓存（或无法确认）→ 先触发补采，不再被周末/未收盘提示拦住
+        if (decision.action === 'backfill') {
+            const label = decision.latest === decision.today ? '今日' : '最近交易日 ' + decision.latest;
+            const res = await GhDispatch.trigger(COLLECT_WORKFLOW);
+            if (res.ok) {
+                alert(label + ' 无缓存或数据不完整，已触发补采工作流。\n约 5-10 分钟采集完成后，本页将自动刷新。');
+                hardRefresh();
+                return;
+            }
+            GhDispatch.notifyError(res, '可到私有仓库 GitHub Actions 页面手动运行 fupan-data 工作流。');
+            return;
+        }
+        if (decision.action === 'nonTradeDay') {
             alert('今日为周末，非交易日，无需采集');
             return;
         }
-        if (now.getHours() < 15) {
+        if (decision.action === 'beforeClose') {
             alert('当前未到 15:00 收盘，需收盘后复盘数据稳定方可采集');
             return;
         }
-        const today = now.getFullYear() + '-' +
-            String(now.getMonth() + 1).padStart(2, '0') + '-' +
-            String(now.getDate()).padStart(2, '0');
-        // 当日数据完整性判断（涨停池为空=未采集或异常）
+        // 4. 当日已收盘且有缓存：完整性判断（涨停池为空=未采集或异常）
         let complete = false;
         try {
-            const day = await FupanData.getDay(today);
+            const day = await FupanData.getDay(decision.today);
             complete = !!(day && day.ztpool && day.ztpool.length);
         } catch (e) { complete = false; }
         if (complete) {
-            alert('今日（' + today + '）复盘数据已完整，无需重复采集。\n（定时工作流已自动跳过完整历史）');
+            alert('今日（' + decision.today + '）复盘数据已完整，无需重复采集。\n（定时工作流已自动跳过完整历史）');
             return;
         }
         // 触发 workflow_dispatch（PAT 获取/失效处理见 GhDispatch）
@@ -549,5 +625,7 @@ const Fupan = (function () {
         }
     }
 
-    return { onTabActivated, presetSub, presetDate, switchSub };
+    return { onTabActivated, presetSub, presetDate, switchSub,
+        // TODO63：手动采集前置判定纯函数（单测用，也可供其他入口复用）
+        latestSettledTradeDate, decideManualCollect };
 })();
