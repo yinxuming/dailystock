@@ -853,3 +853,292 @@ body.zt-fenshi-open .zt-mini-strip {
     pointer-events: none;
     box-shadow: 0 .04rem .18rem rgba(0, 0, 0, .28);
 }
+
+/* ---------- TODO67 涨停分类自建容器（左题材分类 + 右涨停池表格） ---------- */
+
+/* 自建 tab 栏：独立 DOM 完全复刻原站 tab 样式（原站栏隐藏，避免 scoped 类名注入挤压错乱） */
+.zt-cls-tabs {
+    position: relative;
+    width: 100%;
+    height: .72rem;
+    margin-bottom: -.04rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+}
+
+.zt-cls-tabs::-webkit-scrollbar {
+    display: none;
+}
+
+.zt-cls-tab {
+    display: inline-block;
+    box-sizing: border-box;
+    font-size: .28rem;
+    width: 1.6rem;
+    height: .64rem;
+    border: 1px solid #ddd;
+    text-align: center;
+    line-height: .64rem;
+    border-radius: .08rem;
+    margin-right: .24rem;
+    color: #333;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.zt-cls-tab:first-child {
+    margin-left: .32rem;
+}
+
+.zt-cls-tab.on {
+    border-color: transparent;
+    background-color: rgba(233, 48, 48, .1);
+    color: #e93030;
+}
+
+.black .zt-cls-tab {
+    border-color: #282828;
+    color: #ddd;
+}
+
+.black .zt-cls-tab.on {
+    border-color: transparent;
+    background-color: rgba(233, 48, 48, .16);
+}
+
+/* 面板：左右布局，替换隐藏后的原表格区域 */
+.zt-cls-panel {
+    display: flex;
+    min-height: 8rem;
+    margin: 0 0 .2rem .32rem;
+    overflow: visible;
+    border-top: 1px solid #f0f0f0;
+}
+
+/* 左侧题材分类列 */
+.zt-cls-side {
+    flex: 0 0 3.6rem;
+    overflow: visible;
+    border-right: 1px solid #f0f0f0;
+    background: #fafafa;
+}
+
+.zt-cls-side-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: .14rem .18rem;
+    font-size: .24rem;
+    color: #333;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.zt-cls-side-item span {
+    flex: none;
+    margin-left: .12rem;
+    font-size: .2rem;
+    color: #999;
+}
+
+.zt-cls-side-item.on {
+    color: #e93030;
+    background: #fdeeee;
+    font-weight: 600;
+}
+
+/* 右侧主区：仅横向滚动；纵向随页面整体滚动（与原站涨停池一致，可上滚隐藏上方卡片） */
+.zt-cls-main {
+    flex: 1;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0 .16rem;
+}
+
+.zt-cls-mainhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: .14rem 0;
+    font-size: .24rem;
+    color: #333;
+}
+
+.zt-cls-img {
+    font-size: .22rem;
+    color: #e93030;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+/* 表头/行：14 列，列序与列宽按原站涨停池（2.05/4.5/2.5/1.68rem），
+   涨停原因列用 1fr 吃掉剩余宽度撑满右侧；窄屏横向滚动而非挤压 */
+.zt-cls-head-row,
+.zt-cls-row {
+    display: grid;
+    align-items: center;
+    font-size: .28rem;
+}
+
+.zt-cls-head-row {
+    height: .8rem;
+    color: #666;
+    font-size: .30rem;
+    border-bottom: 1px solid #f0f0f0;
+}
+
+.zt-cls-row {
+    height: .96rem;
+    min-height: .96rem;
+    border-bottom: 1px solid #eee;
+}
+
+.zt-cls-head-wide {
+    /* 顺序：股票(2.05) → 分时预览(1.4，右留白) → 涨幅(1.5) → 涨停原因(1fr) → 其余原站宽度 */
+    grid-template-columns: 2.05rem 1.4rem 1.5rem minmax(4.5rem, 1fr) 2.5rem 2.5rem 1.68rem .9rem 1.2rem 1.4rem 1.4rem 1.1rem 1.6rem 1.6rem;
+    min-width: 25.9rem;
+    width: 100%;
+}
+
+/* 分时预览与涨幅列之间留间距 */
+.zt-cls-c0 {
+    padding-right: .18rem;
+}
+
+/* 排序箭头：复刻原站 .nav-icon 的上下三角（.088rem 边框 + 底部/顶部对齐） */
+.zt-cls-nav {
+    display: inline-block;
+    position: relative;
+    width: .2rem;
+    height: .38rem;
+    margin-left: .06rem;
+    vertical-align: middle;
+}
+
+.zt-cls-nav i {
+    position: absolute;
+    left: 0;
+    width: 0;
+    height: 0;
+    border-width: .088rem;
+    border-style: dashed solid solid dashed;
+}
+
+.zt-cls-nav i:first-child {
+    top: 0;
+    bottom: auto;
+    border-color: transparent transparent #bbb transparent;
+}
+
+/* 上下三角之间保留 .04rem 间隙，避免连成菱形 */
+.zt-cls-nav i:last-child {
+    top: .21rem;
+    bottom: auto;
+    border-color: #bbb transparent transparent transparent;
+}
+
+.zt-cls-nav i.up {
+    border-color: transparent transparent #e93030 transparent;
+}
+
+.zt-cls-nav i.down {
+    border-color: #e93030 transparent transparent transparent;
+}
+
+.zt-cls-head-row {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    color: #888;
+    background: #fff;
+    border-bottom: 1px solid #f0f0f0;
+}
+
+.zt-cls-head-row > div {
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.zt-cls-row {
+    border-bottom: 1px solid #f7f7f7;
+    color: #333;
+}
+
+.zt-cls-c1 {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.zt-cls-name {
+    display: block;
+    font-size: .36rem;
+    color: #333;
+    line-height: .4rem;
+}
+
+.zt-cls-code {
+    display: block;
+    font-size: .26rem;
+    color: #999;
+    line-height: .34rem;
+}
+
+/* 涨幅列下方价格小字（与原站适配器写入价格的位置一致） */
+.zt-cls-price {
+    display: block;
+    font-size: .24rem;
+    color: #999;
+    line-height: .3rem;
+}
+
+.zt-cls-c2.up {
+    color: #e93030;
+}
+
+.zt-cls-c2.down {
+    color: #090;
+}
+
+.zt-cls-c0 svg {
+    width: 100%;
+    height: .4rem;
+    display: block;
+}
+
+/* 涨停原因列：允许两行显示（与原站长文本截断一致） */
+.zt-cls-c3 {
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    color: #333;
+    font-size: .26rem;
+    line-height: .3rem;
+}
+
+.zt-cls-c4,
+.zt-cls-c5,
+.zt-cls-c6,
+.zt-cls-c7,
+.zt-cls-c8,
+.zt-cls-c9,
+.zt-cls-c10,
+.zt-cls-c11,
+.zt-cls-c12,
+.zt-cls-c13 {
+    color: #666;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.zt-cls-none {
+    padding: .3rem 0;
+    font-size: .22rem;
+    color: #bbb;
+    text-align: center;
+}

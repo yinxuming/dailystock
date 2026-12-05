@@ -31,7 +31,8 @@
         var isTarget = raw.indexOf('/dataapi/limit_up/') >= 0
             || raw.indexOf('/limit_up/basicapi/') >= 0
             || raw.indexOf('/basicapi/cmdb/') >= 0
-            || raw.indexOf('data.10jqka.com.cn/dataapi/limit_up') >= 0;
+            || raw.indexOf('data.10jqka.com.cn/dataapi/limit_up') >= 0
+            || raw.indexOf('/draw_lots/v1/rank/') >= 0;   // TODO67 题材分类接口无 CORS 头，必须走代理
         if (!isTarget) return url;
         var base = String(proxyBase() || PROXY_FALLBACK).replace(/\/+$/, '');
         return base + '/proxy?target=' + encodeURIComponent(raw);
@@ -130,8 +131,66 @@
     function capturePoolResponse(xhr) {
         try {
             var url = String(xhr.__ztUrl || '');
+            // TODO67：题材分类接口响应缓存（原站不请求，自建面板主动拉取时也走此处）
+            if (url.indexOf('board_group_data') >= 0) {
+                var pd = JSON.parse(xhr.responseText);
+                var parsed = parseBoardGroup(pd);
+                if (parsed.groups.length) {
+                    boardGroups = parsed;
+                    boardVersion++;
+                    scheduleZtClassifyRender();
+                }
+                return;
+            }
             if (url.indexOf('/dataapi/limit_up/') < 0) return;
             var d = JSON.parse(xhr.responseText);
+            var isZtPool = url.indexOf('/limit_up_pool') >= 0;
+            // TODO67：交易日判定只认涨停池响应——其他池（昨日涨停/跌停/炸板等）日期不同，
+            // 若共用日期重置会在后续响应到达时清空已加载的分类/涨停池数据（表现为几秒后变空）。
+            // 响应 data.date 最可靠，URL date 兜底。
+            if (isZtPool) {
+                var md = /date=(\d{8})/.exec(url);
+                var respDate = (d && d.data && String(d.data.date || '')) || '';
+                var newDate = /^\d{8}$/.test(respDate) ? respDate : (md ? md[1] : '');
+                if (newDate && newDate !== ztDate) {
+                    ztDate = newDate;
+                    ztCodes = [];
+                    ztVersion++;
+                    boardGroups = null;
+                    boardVersion++;
+                    boardFetchedDate = '';
+                    poolPagesKey = '';
+                    ztPoolRows = Object.create(null);
+                    poolPagesPending = 0;
+                    scheduleZtClassifyRender();
+                }
+            }
+            // TODO67：涨停池分页——原站默认每页15条，第1页到货后主动拉完剩余页，
+            // 保证「全部」与题材过滤拥有完整股票集合（仅每个交易日拉一次）。
+            if (isZtPool && d && d.data && d.data.page && !/[?&]page=[2-9]/.test(url)
+                    && poolPagesKey !== ztDate && typeof nativeFetch === 'function') {
+                var pg = d.data.page;
+                var totalPages = Number(pg.count) || 1;
+                if (totalPages > 1) {
+                    poolPagesKey = ztDate;
+                    poolPagesPending = totalPages - 1;
+                    for (var pi = 2; pi <= totalPages; pi++) {
+                        (function (page) {
+                            var pu = /[?&]page=\d+/.test(url)
+                                ? url.replace(/([?&])page=\d+/, '$1page=' + page)
+                                : url + (url.indexOf('?') >= 0 ? '&page=' + page : '?page=' + page);
+                            nativeFetch.call(window, proxify(pu))
+                                .then(function (r) { return r.json(); })
+                                .then(function (js) {
+                                    // 复用同一捕获逻辑回填 rowData/ztCodes（page≥2 不会再次触发分页）
+                                    capturePoolResponse({ __ztUrl: pu, responseText: JSON.stringify(js) });
+                                    ZtClassify.savePoolCache();
+                                })
+                                .catch(function () { poolPagesPending--; /* 单页失败静默 */ });
+                        })(pi);
+                    }
+                }
+            }
             // 池接口行数据在 data.info（实测 2026-11-30），兼容 data.list 兜底；
             // block_top 的 data 为板块数组（每个板块含 stock_list），展平后一并缓存
             var list = null;
@@ -161,6 +220,7 @@
             if (!Array.isArray(list)) return;
             var changed = false;
             var captured = false;
+            var ztChanged = false;
             for (var i = 0; i < list.length; i++) {
                 var row = list[i];
                 var code = normCode(row && row.code);
@@ -168,6 +228,11 @@
                 // TODO53：全字段缓存（code→row + 名称索引），供筛选谓词使用
                 rowData[code] = row;
                 if (row.name) rowNameIndex[String(row.name).trim()] = code;
+                // TODO67：涨停池代码顺序表（排除冲刺/连板/炸板/跌停池）+ 全量行缓存源
+                if (isZtPool) {
+                    ztPoolRows[code] = row;
+                    if (ztCodes.indexOf(code) < 0) { ztCodes.push(code); ztChanged = true; }
+                }
                 captured = true;
                 if (!Array.isArray(row.time_preview) || row.time_preview.length < 2) continue;
                 poolPreview[code] = {
@@ -181,6 +246,8 @@
                 syncMiniStrips();
             }
             if (captured) scheduleFilterApply();
+            if (isZtPool) ZtClassify.savePoolCache();   // 每分页到货即写入全量快照
+            if (ztChanged) scheduleZtClassifyRender();
         } catch (e) { /* 非池接口或非 JSON 响应，忽略 */ }
     }
 
@@ -315,6 +382,86 @@
     /** TODO62 打板预警接口缓存：change 接口原始行数组（code/name/type/time，秒级时间戳） */
     var warningData = [];
     var warningVersion = 0;
+
+    // ---------- TODO67 涨停分类数据缓存 ----------
+    /** 涨停池行代码（按池接口返回顺序，排除其他池）；池URL切日时清空 */
+    var ztCodes = [];
+    var ztVersion = 0;
+    /** 当前交易日 YYYYMMDD（取自池接口 date 参数；缺失回退北京今天） */
+    var ztDate = '';
+    /** board_group_data 解析结果 {groups:[{name,num,codes}], byCode:{code:[题材名]}} */
+    var boardGroups = null;
+    var boardVersion = 0;
+    /** 已按 ztDate 拉取过的分类日期（避免重复请求） */
+    var boardFetchedDate = '';
+    /** 已主动拉完涨停池全部分页的交易日（避免重复请求） */
+    var poolPagesKey = '';
+    /** 当前交易日涨停池全量行（分页汇总 + 本地缓存源） */
+    var ztPoolRows = Object.create(null);
+    var poolPagesPending = 0;
+
+    /** 同花顺 rank 接口基址（TODO67：涨停题材分类 + 涨停简图） */
+    var THS_RANK_BASE = 'https://ozone.10jqka.com.cn/open/api/draw_lots/v1/rank';
+
+    /** 北京今天 YYYYMMDD（UTC+8 显式换算） */
+    function bjToday() {
+        var d = new Date(Date.now() + 8 * 3600 * 1000);
+        var p = function (n) { return String(n).padStart ? String(n).padStart(2, '0') : ('0' + n).slice(-2); };
+        return '' + d.getUTCFullYear() + p(d.getUTCMonth() + 1) + p(d.getUTCDate());
+    }
+
+    /** 涨停题材分类列表 URL（date=YYYYMMDD） */
+    function classifyUrl(date) {
+        return THS_RANK_BASE + '/board_group_data?date=' + String(date || '').replace(/-/g, '');
+    }
+
+    /** 当日涨停完整分类简图 URL（仅生成链接，浏览器新开页展示） */
+    function summaryImageUrl(date) {
+        return THS_RANK_BASE + '/summary_image?date=' + String(date || '').replace(/-/g, '');
+    }
+
+    /**
+     * 解析 board_group_data 响应（纯函数，供单测）
+     * @returns {{groups:Array, byCode:Object}} groups: [{name,num,codes}]；byCode: 代码→[题材名]
+     */
+    function parseBoardGroup(resp) {
+        var groups = [];
+        var byCode = Object.create(null);
+        var list = (resp && resp.status_code === 0 && resp.data && Array.isArray(resp.data.tab_list))
+            ? resp.data.tab_list : [];
+        for (var i = 0; i < list.length; i++) {
+            var tab = list[i] || {};
+            var name = String(tab.tab_name || '').trim();
+            if (!name) continue;
+            var codes = [];
+            var boards = Array.isArray(tab.board_list) ? tab.board_list : [];
+            for (var j = 0; j < boards.length; j++) {
+                var stocks = (boards[j] && Array.isArray(boards[j].tab_data)) ? boards[j].tab_data : [];
+                for (var k = 0; k < stocks.length; k++) {
+                    var code = normCode(stocks[k] && (stocks[k].stock_code || stocks[k].ths_code));
+                    if (!code) continue;
+                    if (codes.indexOf(code) < 0) codes.push(code);
+                    var arr = byCode[code] || (byCode[code] = []);
+                    if (arr.indexOf(name) < 0) arr.push(name);
+                }
+            }
+            var num = Number(tab.stock_num);
+            groups.push({ name: name, num: isFinite(num) && num > 0 ? num : codes.length, codes: codes });
+        }
+        return { groups: groups, byCode: byCode };
+    }
+
+    /**
+     * 按题材取右侧表格展示的代码列表（纯函数，供单测）
+     * @param {string} theme '__all__'=全部（返回涨停池代码）；否则返回该题材的代码
+     */
+    function pickCodes(groups, ztCodeList, theme) {
+        if (theme === '__all__') return (ztCodeList || []).slice();
+        for (var i = 0; i < (groups || []).length; i++) {
+            if (groups[i].name === theme) return groups[i].codes.slice();
+        }
+        return [];
+    }
 
     /** localStorage 安全读写（隐私模式/独立域下禁用时静默降级） */
     function lsGet(key) {
@@ -1052,6 +1199,487 @@
         setTimeout(function () { WarningBoard.sync(); }, 80);
     }
 
+    // ---------- TODO67 涨停分类：自建容器（左题材分类 + 右涨停池表格） ----------
+    /**
+     * 设计：在原站 tab 栏首位注入「涨停分类」项；激活时隐藏原表（tab-box/table-wrapper），
+     * 显示自建面板——左侧题材分类列表（board_group_data + 全部），右侧模仿涨停池的表格
+     * （数据来自 adapter 已拦截的池行 rowData + 分时 sparkline poolPreview）。
+     * 点击题材只重渲染右侧表格，不触碰原站 Vue 状态；sortRows/pickCodes 为纯函数供单测。
+     */
+    var ZtClassify = (function () {
+        // 自建 tab 栏标签（与原站 tabList 顺序一致，涨停分类置首）；原站栏整体隐藏，不改动其 scoped DOM
+        var TAB_LABELS = ['涨停分类', '涨停池', '冲刺涨停', '连板池', '炸板池', '跌停池'];
+        var MEM_TAB_KEY = 'zt_focus_strength_tab';   // 记住涨停强度选中的 tab
+        var CACHE_TTL = 10 * 60 * 1000;              // 当日缓存有效期 10 分钟
+        var state = { tab: null, bar: null, panel: null, header: null, table: null,
+            active: false, theme: '__all__', sortKey: '', sortDesc: false, sig: '' };
+        var tabRestored = false;
+        var poolCacheTriedKey = '';                  // 已尝试恢复缓存的日期
+
+        /**
+         * 读取按日期缓存：已收盘的历史日长期复用；当日仅 TTL 内有效
+         * @returns {Object|null} 缓存 payload（含 date/at），失效返回 null
+         */
+        function cacheRead(prefix, date) {
+            if (!date) return null;
+            try {
+                var o = JSON.parse(lsGet(prefix + date) || '{}') || {};
+                if (o.date !== date) return null;
+                var settled = date < bjToday();      // 指定日为过去且已定型 → 永久复用
+                if (!settled && Date.now() - (Number(o.at) || 0) > CACHE_TTL) return null;
+                return o;
+            } catch (e) { return null; }
+        }
+
+        /** 写入按日期缓存（超限静默失败，不影响主流程） */
+        function cacheWrite(prefix, date, data) {
+            if (!date) return;
+            var o = { date: date, at: Date.now() };
+            for (var k in data) o[k] = data[k];
+            lsSet(prefix + date, JSON.stringify(o));
+        }
+
+        /** 从本机缓存恢复涨停池全量行（避免重复请求分页；当日缓存 TTL 内有效） */
+        function tryRestorePoolCache() {
+            var date = ztDate || bjToday();
+            if (poolCacheTriedKey === date) return false;
+            poolCacheTriedKey = date;
+            var c = cacheRead('zt_cls_pool_', date);
+            if (!c || !c.rows) return false;
+            for (var code in c.rows) {
+                rowData[code] = c.rows[code];
+                ztPoolRows[code] = c.rows[code];
+                if (ztCodes.indexOf(code) < 0) ztCodes.push(code);
+            }
+            ztVersion++;
+            poolPagesKey = date;
+            return true;
+        }
+
+        /** 保存当前交易日涨停池全量行（全部分页到货后调用） */
+        function savePoolCache() {
+            if (!ztDate) return;
+            cacheWrite('zt_cls_pool_', ztDate, { rows: ztPoolRows });
+        }
+
+        function esc(s) {
+            return String(s === null || s === undefined ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        /** 涨幅文本：正数带 + 号两位小数 */
+        function changeText(v) {
+            var n = Number(v) || 0;
+            return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+        }
+
+        /** 排序字段取值：change/lb 数值；first/last 时间无效返回 null（恒排末尾） */
+        function sortVal(row, key) {
+            if (!row) return key === 'first' || key === 'last' ? null : (key === 'change' ? -9999 : 0);
+            if (key === 'change') { var n = Number(row.change_rate); return isFinite(n) ? n : -9999; }
+            if (key === 'lb') return decodeLb(row) || 0;
+            return timeVal(row, key);
+        }
+
+        /** 秒级时间戳取值：无效返回 null */
+        function timeVal(row, key) {
+            if (!row) return null;
+            var t = Number(key === 'first' ? row.first_limit_up_time : row.last_limit_up_time);
+            return (isFinite(t) && t > 0) ? t : null;
+        }
+
+        /**
+         * 行排序（纯函数，供单测）：name 中文名典序；change/lb 数值序；
+         * first/last 时间序（无效时间恒排末尾，不随升降序翻转）
+         * @param {Array} rows 池行数组
+         * @param {string} key name|change|lb|first|last
+         * @param {boolean} desc 是否降序
+         */
+        function sortRows(rows, key, desc) {
+            var dir = desc ? -1 : 1;
+            return (rows || []).slice().sort(function (a, b) {
+                if (key === 'name') {
+                    return String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'zh-CN') * dir;
+                }
+                if (key === 'first' || key === 'last') {
+                    var av = timeVal(a, key), bv = timeVal(b, key);
+                    if (av === null && bv === null) return 0;
+                    if (av === null) return 1;
+                    if (bv === null) return -1;
+                    return (av - bv) * dir;
+                }
+                return (sortVal(a, key) - sortVal(b, key)) * dir;
+            });
+        }
+
+        /** 表头排序箭头：上下三角与原站 nav-icon 一致，选中列染红 */
+        function sortIcon(key) {
+            var active = state.sortKey === key;
+            return '<span class="zt-cls-nav"><i class="' + (active && !state.sortDesc ? 'up' : '') + '"></i>'
+                + '<i class="' + (active && state.sortDesc ? 'down' : '') + '"></i></span>';
+        }
+
+        /** 左侧题材分类列表 HTML：全部 + 各题材（按涨停数降序） */
+        function sideHtml() {
+            var groups = (boardGroups && boardGroups.groups || []).slice()
+                .sort(function (a, b) { return (b.num || 0) - (a.num || 0); });
+            var html = '<div class="zt-cls-side-item' + (state.theme === '__all__' ? ' on' : '')
+                + '" data-theme="__all__">全部<span>' + ztCodes.length + '</span></div>';
+            for (var i = 0; i < groups.length; i++) {
+                var g = groups[i];
+                html += '<div class="zt-cls-side-item' + (state.theme === g.name ? ' on' : '')
+                    + '" data-theme="' + esc(g.name) + '">' + esc(g.name) + '<span>' + (g.num || 0) + '</span></div>';
+            }
+            if (!groups.length) html += '<div class="zt-cls-none">暂无题材分类<br>（接口失败或当日无数据）</div>';
+            return html;
+        }
+
+        /** 秒级时间戳 → 北京时间 HH:mm:ss（与原站首末涨停时间列一致） */
+        function hms(sec) {
+            var n = Number(sec);
+            if (!(n > 0)) return '—';
+            var d = new Date(n * 1000 + 8 * 3600 * 1000);
+            return isNaN(d.getTime()) ? '—' : d.toISOString().slice(11, 19);
+        }
+
+        /** 金额/市值格式化：原始元值转万/亿，已是字符串则原样展示 */
+        function fmtAmt(v) {
+            if (v === null || v === undefined || v === '') return '—';
+            var n = Number(v);
+            if (!isFinite(n)) return String(v);
+            if (Math.abs(n) >= 1e8) return (n / 1e8).toFixed(2) + '亿';
+            if (Math.abs(n) >= 1e4) return (n / 1e4).toFixed(2) + '万';
+            return String(Math.round(n * 100) / 100);
+        }
+
+        /** 百分比字段（接口已是百分数值） */
+        function fmtPct(v) {
+            var n = Number(v);
+            return (isFinite(n) ? n.toFixed(2) : '—') + '%';
+        }
+
+        /** 近一年涨停封板率：接口字段 limit_up_suc_rate，0~1 小数需 ×100 */
+        function fmtRate(v) {
+            var n = Number(v);
+            if (!isFinite(n)) return '—';
+            return (n > 0 && n <= 1 ? n * 100 : n).toFixed(2) + '%';
+        }
+
+        /** 右侧表格 HTML：列/格式与原站涨停池一致，默认沿用原站行序（sortKey=''） */
+        function mainHtml() {
+            var codes = pickCodes(boardGroups && boardGroups.groups, ztCodes, state.theme);
+            var rows = [];
+            for (var i = 0; i < codes.length; i++) {
+                var r = rowData[codes[i]];
+                if (r) rows.push(r);
+            }
+            if (state.sortKey) rows = sortRows(rows, state.sortKey, state.sortDesc);
+            var html = '<div class="zt-cls-mainhead"><span>涨停池 · ' + esc(
+                state.theme === '__all__' ? '全部' : state.theme) + '（' + rows.length + '）</span>'
+                + '<a class="zt-cls-img" target="_blank" rel="noopener" href="'
+                + esc(summaryImageUrl(ztDate || bjToday())) + '">涨停简图↗</a></div>';
+            html += '<div class="zt-cls-head-row zt-cls-head-wide">'
+                + '<div class="zt-cls-c1" data-sort="name">股票' + sortIcon('name') + '</div>'
+                + '<div class="zt-cls-c0">分时预览</div>'
+                + '<div class="zt-cls-c2" data-sort="change">涨幅' + sortIcon('change') + '</div>'
+                + '<div class="zt-cls-c3">涨停原因</div>'
+                + '<div class="zt-cls-c4" data-sort="first">首次涨停时间' + sortIcon('first') + '</div>'
+                + '<div class="zt-cls-c5" data-sort="last">最后涨停时间' + sortIcon('last') + '</div>'
+                + '<div class="zt-cls-c6">涨停形态</div>'
+                + '<div class="zt-cls-c7">开板次数</div>'
+                + '<div class="zt-cls-c8">几天几板</div>'
+                + '<div class="zt-cls-c9">封单量</div>'
+                + '<div class="zt-cls-c10">封单额</div>'
+                + '<div class="zt-cls-c11">换手率</div>'
+                + '<div class="zt-cls-c12">流通市值</div>'
+                + '<div class="zt-cls-c13">近一年涨停封板率</div></div>';
+            for (i = 0; i < rows.length; i++) {
+                var r = rows[i];
+                var ch = Number(r.change_rate) || 0;
+                var pv = poolPreview[normCode(r.code)];
+                html += '<div class="zt-cls-row zt-cls-head-wide">'
+                    + '<div class="zt-cls-c1"><span class="zt-cls-name">' + esc(r.name) + '</span>'
+                    + '<span class="zt-cls-code">' + esc(normCode(r.code)) + '</span></div>'
+                    + '<div class="zt-cls-c0">' + miniPreviewSvg(pv && pv.p, pv ? pv.c : 0) + '</div>'
+                    + '<div class="zt-cls-c2 ' + (ch > 0 ? 'up' : ch < 0 ? 'down' : '') + '">'
+                    + fmtPct(r.change_rate)
+                    + '<span class="zt-cls-price">' + esc(r.latest || r['10'] || '—') + '</span></div>'
+                    + '<div class="zt-cls-c3">' + esc(r.reason_type || '—') + '</div>'
+                    + '<div class="zt-cls-c4">' + hms(r.first_limit_up_time) + '</div>'
+                    + '<div class="zt-cls-c5">' + hms(r.last_limit_up_time) + '</div>'
+                    + '<div class="zt-cls-c6">' + esc(r.limit_up_type || '—') + '</div>'
+                    + '<div class="zt-cls-c7">' + (r.open_num === undefined ? '—' : esc(r.open_num)) + '</div>'
+                    + '<div class="zt-cls-c8">' + esc(r.high_days || '—') + '</div>'
+                    + '<div class="zt-cls-c9">' + fmtAmt(r.order_volume) + '</div>'
+                    + '<div class="zt-cls-c10">' + fmtAmt(r.order_amount) + '</div>'
+                    + '<div class="zt-cls-c11">' + fmtPct(r.turnover_rate) + '</div>'
+                    + '<div class="zt-cls-c12">' + fmtAmt(r.currency_value) + '</div>'
+                    + '<div class="zt-cls-c13">' + fmtRate(r.limit_up_suc_rate) + '</div>'
+                    + '</div>';
+            }
+            if (!rows.length) html += '<div class="zt-cls-none">该题材暂无涨停池数据</div>';
+            return html;
+        }
+
+        /** 标记自建 tab 栏的选中项 */
+        function markTab(i) {
+            if (!state.bar) return;
+            for (var k = 0; k < state.bar.children.length; k++) {
+                state.bar.children[k].classList.toggle('on', k === i);
+            }
+        }
+
+        /**
+         * 幂等注入自建 tab 栏（独立 DOM，不碰原站 Vue scoped 节点——注入 .tab-item 因缺 data-v-*
+         * 不会命中原站样式，导致挤压错乱）。原站 tab 栏整体隐藏，点击其他标签时转发给原站 tab 项。
+         */
+        function ensureTab() {
+            var top = document.querySelector('.stcokList-box .select-wrapper-top');
+            if (!top) { state.tab = null; state.bar = null; return false; }
+            var origBar = top.querySelector('.tab-panel-wrapper');
+            var bar = top.querySelector('.zt-cls-tabs');
+            if (!bar) {
+                bar = document.createElement('div');
+                bar.className = 'zt-cls-tabs';
+                var html = '';
+                for (var i = 0; i < TAB_LABELS.length; i++) {
+                    html += '<div class="zt-cls-tab" data-i="' + i + '">' + TAB_LABELS[i] + '</div>';
+                }
+                bar.innerHTML = html;
+                bar.addEventListener('click', function (e) {
+                    var t = e.target;
+                    while (t && t !== bar && !(t.getAttribute && t.getAttribute('data-i'))) t = t.parentElement;
+                    if (!t || t === bar) return;
+                    var idx = Number(t.getAttribute('data-i')) || 0;
+                    lsSet(MEM_TAB_KEY, TAB_LABELS[idx]);   // 记住涨停强度选中 tab
+                    if (idx === 0) { activate(); return; }
+                    deactivate();
+                    // 转发到原站同名 tab（Vue 自身处理切换），并同步自建栏高亮
+                    var ob = document.querySelector('.stcokList-box .select-wrapper-top .tab-panel-wrapper');
+                    if (ob) {
+                        var items = ob.querySelectorAll('.tab-item');
+                        for (var j = 0; j < items.length; j++) {
+                            if (String(items[j].textContent || '').trim() === TAB_LABELS[idx]) {
+                                if (typeof items[j].click === 'function') items[j].click();
+                                break;
+                            }
+                        }
+                    }
+                    markTab(idx);
+                });
+                top.insertBefore(bar, origBar || top.firstChild);
+            }
+            // 原站栏保持隐藏（自建栏承担展示与点击）；Vue 重渲染后再次隐藏
+            if (origBar) origBar.style.display = 'none';
+            state.bar = bar;
+            state.tab = bar.children[0];
+            if (!state.active) {
+                // 未激活分类时跟随原站选中 tab 高亮
+                var sel = origBar ? origBar.querySelector('.tab-item.select') : null;
+                var selText = sel ? String(sel.textContent || '').trim() : '涨停池';
+                for (var k2 = 0; k2 < bar.children.length; k2++) {
+                    bar.children[k2].classList.toggle('on', TAB_LABELS[k2] === selText);
+                }
+            }
+            // 刷新后恢复上次选中的 tab（等原站 tab 项渲染完成后执行一次）
+            if (!tabRestored && origBar && origBar.querySelectorAll('.tab-item').length) {
+                tabRestored = true;
+                var saved = lsGet(MEM_TAB_KEY) || '';
+                if (saved) {
+                    var savedIdx = TAB_LABELS.indexOf(saved);
+                    if (savedIdx < 0) savedIdx = 1;
+                    setTimeout(function () {
+                        if (savedIdx === 0) { activate(); return; }
+                        var ob = document.querySelector('.stcokList-box .select-wrapper-top .tab-panel-wrapper');
+                        var items = ob ? ob.querySelectorAll('.tab-item') : [];
+                        for (var j = 0; j < items.length; j++) {
+                            if (String(items[j].textContent || '').trim() === TAB_LABELS[savedIdx]) {
+                                if (typeof items[j].click === 'function') items[j].click();
+                                break;
+                            }
+                        }
+                        markTab(savedIdx);
+                    }, 120);
+                }
+            }
+            return true;
+        }
+
+        /** 读取原站涨停池表格当前展示的代码与顺序（保证「全部」与涨停池完全一致） */
+        function readDomCodes() {
+            var box = document.querySelector('.stcokList-box');
+            var out = [];
+            if (!box) return out;
+            // 原站一个 .tab-left 容器内逐行放 .tab-left-code，需取全部行代码而非首个容器
+            var els = box.querySelectorAll('.table-wrapper .tab-left-code');
+            for (var i = 0; i < els.length; i++) {
+                var code = normCode(els[i].textContent);
+                if (code && out.indexOf(code) < 0) out.push(code);
+            }
+            return out;
+        }
+
+        /** 幂等创建面板（插入到 .table-wrapper 之后）；返回 panel 或 null */
+        function ensurePanel() {
+            var box = document.querySelector('.stcokList-box');
+            if (!box) return null;
+            var panel = box.querySelector('.zt-cls-panel');
+            if (!panel) {
+                panel = document.createElement('div');
+                panel.className = 'zt-cls-panel';
+                panel.style.display = 'none';
+                panel.innerHTML = '<div class="zt-cls-side"></div><div class="zt-cls-main"></div>';
+                var tw = box.querySelector('.table-wrapper');
+                if (tw && tw.parentNode === box) box.insertBefore(panel, tw.nextSibling);
+                else box.appendChild(panel);
+                bindPanel(panel);
+            }
+            return panel;
+        }
+
+        /** 激活：以原站当前行序为「全部」数据 → 隐藏原表 → 显示面板 → 拉分类数据 */
+        function activate() {
+            if (!ensureTab()) return;
+            tryRestorePoolCache();   // 先复用已定型日的池缓存（当日 TTL 内也可复用）
+            // 必须先读：隐藏后虽仍在 DOM，但原站可能随 tab 切换重建表体
+            var domCodes = readDomCodes();
+            if (domCodes.length) { ztCodes = domCodes; ztVersion++; }
+            state.active = true;
+            markTab(0);
+            var panel = ensurePanel();
+            if (!panel) return;
+            state.panel = panel;
+            panel.style.display = 'flex';
+            hideOriginal(true);
+            fetchBoardGroup(false);
+            state.sig = '';   // 路由切走重建后内容为空，强制重建
+            render();
+        }
+
+        /** 停用：恢复原表显示 + 收起面板（自建栏高亮由调用方 markTab 设置） */
+        function deactivate() {
+            state.active = false;
+            if (state.header) state.header.style.display = '';
+            if (state.table) state.table.style.display = '';
+            if (state.panel) state.panel.style.display = 'none';
+        }
+
+        /** 隐藏原站表头/表体（Vue 重渲染新节点后 sync 会重新隐藏）；show=true 隐藏 */
+        function hideOriginal(show) {
+            var box = document.querySelector('.stcokList-box');
+            if (!box) return;
+            state.header = box.querySelector('.select-wrapper-top .tab-box');
+            state.table = box.querySelector('.table-wrapper');
+            if (state.header) state.header.style.display = show ? 'none' : '';
+            if (state.table) state.table.style.display = show ? 'none' : '';
+        }
+
+        /** 面板事件委托：题材切换 + 表头排序 */
+        function bindPanel(panel) {
+            panel.addEventListener('click', function (e) {
+                var t = e.target;
+                while (t && t !== panel && !(t.getAttribute && t.getAttribute('data-theme'))) t = t.parentElement;
+                if (t && t !== panel) {
+                    state.theme = t.getAttribute('data-theme') || '__all__';
+                    state.sig = '';
+                    render();
+                    return;
+                }
+                t = e.target;
+                while (t && t !== panel && !(t.getAttribute && t.getAttribute('data-sort'))) t = t.parentElement;
+                if (!t || t === panel) return;
+                var k = t.getAttribute('data-sort');
+                if (state.sortKey === k) state.sortDesc = !state.sortDesc;
+                else { state.sortKey = k; state.sortDesc = k !== 'name'; }
+                state.sig = '';
+                render();
+            });
+        }
+
+        /** 签名变化才重建面板 DOM（避免 MutationObserver 反复写 DOM） */
+        function render() {
+            if (!state.panel || !state.active) return;
+            // 「全部」始终跟随原站当前行序：原站分页/滚动加载后同步刷新，避免两边数据不一致
+            if (state.theme === '__all__' && !state.sortKey) {
+                var domCodes = readDomCodes();
+                if (domCodes.length && domCodes.join(',') !== ztCodes.join(',')) {
+                    ztCodes = domCodes;
+                    ztVersion++;
+                }
+            }
+            var sig = ztVersion + '|' + boardVersion + '|' + state.theme
+                + '|' + state.sortKey + '|' + state.sortDesc + '|' + (ztDate || '');
+            if (sig === state.sig) return;
+            state.sig = sig;
+            state.panel.querySelector('.zt-cls-side').innerHTML = sideHtml();
+            state.panel.querySelector('.zt-cls-main').innerHTML = mainHtml();
+        }
+
+        /** 主动拉取题材分类（每交易日一次；nativeFetch 不存在时静默跳过） */
+        function fetchBoardGroup(force) {
+            var date = ztDate || bjToday();
+            if (!force && boardFetchedDate === date) return;
+            // 先读本机缓存：历史已收盘日长期复用；当日 TTL 内复用，避免重复请求
+            var cached = force ? null : cacheRead('zt_cls_board_', date);
+            if (cached && cached.groups) {
+                boardGroups = { groups: cached.groups, byCode: cached.byCode || Object.create(null) };
+                boardVersion++;
+                boardFetchedDate = date;
+                scheduleZtClassifyRender();
+                return;
+            }
+            boardFetchedDate = date;
+            if (typeof nativeFetch !== 'function') return;
+            nativeFetch.call(window, proxify(classifyUrl(date)))
+                .then(function (r) { return r.json(); })
+                .then(function (payload) {
+                    var parsed = parseBoardGroup(payload);
+                    if (parsed.groups.length) {
+                        boardGroups = parsed;
+                        boardVersion++;
+                        cacheWrite('zt_cls_board_', date,
+                            { groups: parsed.groups, byCode: parsed.byCode });
+                        scheduleZtClassifyRender();
+                    }
+                })
+                .catch(function (e) {
+                    // 失败允许下次激活重试（代理偶发抖动）；控制台留痕便于排查
+                    boardFetchedDate = '';
+                    console.warn('涨停题材分类拉取失败:', e && e.message);
+                });
+        }
+
+        /** applyUiOverrides 主流程调用：注入 tab；激活态时维持隐藏与渲染 */
+        function sync() {
+            if (!ensureTab()) return;
+            if (!state.active) return;
+            tryRestorePoolCache();
+            fetchBoardGroup(false);   // 交易日/缓存变化后再试（内部按日期去重）
+            var panel = ensurePanel();
+            if (panel) {
+                state.panel = panel;
+                panel.style.display = 'flex';
+            }
+            hideOriginal(true);
+            render();
+        }
+
+        return {
+            sync: sync, activate: activate, deactivate: deactivate, fetchBoardGroup: fetchBoardGroup,
+            savePoolCache: savePoolCache, tryRestorePoolCache: tryRestorePoolCache,
+            parseBoardGroup: parseBoardGroup, pickCodes: pickCodes, sortRows: sortRows,
+            classifyUrl: classifyUrl, summaryImageUrl: summaryImageUrl,
+            isActive: function () { return state.active; },
+            theme: function () { return state.theme; }
+        };
+    })();
+
+    /** 分类数据到货后延迟刷新（与 Vue 渲染错开，避免竞态） */
+    function scheduleZtClassifyRender() {
+        setTimeout(function () { ZtClassify.sync(); }, 80);
+    }
+
     // ---------- 筛选条件弹窗（自建独立 DOM：打开/关闭/应用全部自控，不依赖 vendor 弹层内部状态） ----------
     var FILTER_DIALOG_HTML = '<div class="zt-fd-head">筛选条件<span class="zt-fd-x" title="关闭并应用">×</span></div>'
         + '<div class="zt-pf-row"><span class="zt-pf-label">最后涨停</span>'
@@ -1245,6 +1873,8 @@
             applyLadderColors();
             // TODO55：最强风口详细/汇总子 tab（幂等注入 + 数据变化才重渲染）
             BestWindSummary.sync();
+            // TODO67：涨停分类自建容器（tab 注入；激活态维持隐藏/渲染，签名变化才写 DOM）
+            ZtClassify.sync();
             // TODO62：打板预警自建容器只在接口数据到达时由 scheduleWarningRender 调用，
             // 不放进 MutationObserver 主流程，避免 DOM 写入触发观察器造成页面无响应。
         } catch (e) {
@@ -1255,7 +1885,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=38';
+        link.href = 'vendor/zt_ui_override.css?v=44';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -1329,6 +1959,31 @@
                 warningData = list || [];
                 warningVersion++;
                 WarningBoard.sync();
+            }
+        },
+        // TODO67 涨停分类诊断/单测入口
+        classify: {
+            parse: ZtClassify.parseBoardGroup,
+            pickCodes: ZtClassify.pickCodes,
+            sortRows: ZtClassify.sortRows,
+            classifyUrl: ZtClassify.classifyUrl,
+            summaryImageUrl: ZtClassify.summaryImageUrl,
+            groups: function () { return boardGroups ? boardGroups.groups : []; },
+            byCode: function () { return boardGroups ? boardGroups.byCode : null; },
+            ztCodes: function () { return ztCodes.slice(); },
+            date: function () { return ztDate; },
+            isActive: ZtClassify.isActive,
+            theme: ZtClassify.theme,
+            refresh: function () { ZtClassify.fetchBoardGroup(true); },
+            /** 注入测试数据：payload=board_group_data 响应，codes=涨停池代码，date=YYYYMMDD */
+            inject: function (payload, codes, date) {
+                ztDate = date || '';
+                ztCodes = (codes || []).slice();
+                ztVersion++;
+                boardGroups = parseBoardGroup(payload || {});
+                boardVersion++;
+                boardFetchedDate = ztDate;
+                ZtClassify.sync();
             }
         }
     };
