@@ -106,12 +106,24 @@ const FupanRenderer = (function () {
         }
         return fine;
     })();
-    /** 粒度档位（TODO51：ths=同花顺概念【首选默认】 / reason=涨停原因 / fine=细行业 / coarse=粗行业） */
-    const SECTOR_GRANULARITY = ['ths', 'reason', 'fine', 'coarse'];
-    /** 粒度持久化 key（TODO36：用户选择后记忆，下次进入自动恢复） */
-    const SECTOR_GRAN_KEY = 'fupan_zt_sector_gran';
-    /** 默认粒度：同花顺概念（TODO51.2.1：放到首选默认位置） */
-    const DEFAULT_SECTOR_GRAN = 'ths';
+    /** 粒度档位（TODO66：ths_zt=同花顺涨停【首选默认】 / ths=同花顺概念 / reason=涨停原因 / fine=细行业 / coarse=粗行业） */
+    const SECTOR_GRANULARITY = ['ths_zt', 'ths', 'reason', 'fine', 'coarse'];
+    /** 粒度持久化 key（TODO66：换 v2 保证所有人默认选中“同花顺涨停”，旧偏好不迁移） */
+    const SECTOR_GRAN_KEY = 'fupan_zt_sector_gran_v2';
+    /** 默认粒度：同花顺涨停（TODO66：放首位并默认选中） */
+    const DEFAULT_SECTOR_GRAN = 'ths_zt';
+
+    /**
+     * 当日是否已有同花顺涨停题材分类数据（TODO66）
+     * @param {Object} day 单日复盘数据
+     * @returns {boolean}
+     */
+    function hasThsBoardGroups(day) {
+        if (!day) return false;
+        if (Array.isArray(day.thsBoardGroupData) && day.thsBoardGroupData.length) return true;
+        return (Array.isArray(day.ztpool) ? day.ztpool : [])
+            .some(s => Array.isArray(s && s.thsBoardGroupNames) && s.thsBoardGroupNames.length > 0);
+    }
 
     /**
      * 当前分类粒度（持久化，非法值回落默认）
@@ -243,13 +255,17 @@ const FupanRenderer = (function () {
     }
 
     /**
-     * TODO51.2：按指定粒度取股票所属分类（可能多个：同花顺概念/涨停原因+拆分）
+     * TODO51.2/TODO66：按指定粒度取股票所属分类（可能多个：同花顺涨停题材/概念/涨停原因）
      * @param {Object} s 池条目
-     * @param {string} granularity ths/reason/fine/coarse
+     * @param {string} granularity ths_zt/ths/reason/fine/coarse
      * @returns {string[]} 分类名数组（无数据回落行业分类）
      */
     function stockCats(s, granularity) {
         if (!s) return [SECTOR_DEFAULT];
+        if (granularity === 'ths_zt') {
+            const arr = Array.isArray(s.thsBoardGroupNames) ? s.thsBoardGroupNames.filter(Boolean) : [];
+            if (arr.length) return arr;
+        }
         if (granularity === 'ths') {
             const arr = Array.isArray(s.thsConcepts) ? s.thsConcepts.filter(Boolean) : [];
             if (arr.length) return arr;
@@ -953,16 +969,28 @@ const FupanRenderer = (function () {
             </div>`;
 
         // 2. 池子：左分类栏 + 右列表（列表内容由bindPools按持久化状态填充）
-        // TODO36：分类粒度切换（粗/细，持久化记忆）；默认细粒度（科技成长/高端制造已拆分）
-        const gran = sectorGranularity();
+        // TODO66：同花顺涨停放首位并默认选中；有题材分类数据时隐藏细/粗行业，避免重复口径。
+        const hasBoard = hasThsBoardGroups(day);
+        let gran = sectorGranularity();
+        if (hasBoard && (gran === 'fine' || gran === 'coarse')) {
+            gran = DEFAULT_SECTOR_GRAN;
+            FupanData.setSetting(SECTOR_GRAN_KEY, gran);
+        }
+        const thsZtBtn = `<button class="sub-tab${gran === 'ths_zt' ? ' active' : ''}" data-fp-gran="ths_zt" title="首选默认：同花顺涨停题材分类（board_group_data；无数据时回落行业分类）">同花顺涨停</button>`;
+        const industryBtns = hasBoard ? '' : `
+                    <button class="sub-tab${gran === 'fine' ? ' active' : ''}" data-fp-gran="fine" title="细粒度行业：科技成长拆分为 半导体与元件/消费电子/软件与AI/通信/传媒游戏，高端制造拆分为 新能源/汽车/机械军工">细行业</button>
+                    <button class="sub-tab${gran === 'coarse' ? ' active' : ''}" data-fp-gran="coarse" title="粗粒度行业：十大板块（科技成长/高端制造等合并展示）">粗行业</button>`;
+        const imageLink = (gran === 'ths_zt' && hasBoard
+            && typeof FupanRealtime !== 'undefined' && typeof FupanRealtime.summaryImageUrl === 'function')
+            ? `<a class="sub-tab fp-rank-image-link" href="${esc(FupanRealtime.summaryImageUrl(dateStr || day.date))}" target="_blank" rel="noopener noreferrer" title="新页面打开当日涨停完整分类简图">涨停简图</a>`
+            : '';
         const poolHtml = `
             <div class="fp-board-toolbar fp-gran-toolbar">
                 <span class="fp-gran-label">分类粒度</span>
                 <div class="fp-board-switch">
-                    <button class="sub-tab${gran === 'ths' ? ' active' : ''}" data-fp-gran="ths" title="首选默认：同花顺概念（最强风口接口，需实时直连数据；无数据时回落行业分类）">同花顺概念</button>
-                    <button class="sub-tab${gran === 'reason' ? ' active' : ''}" data-fp-gran="reason" title="涨停原因：按 reason_type 的 + 号拆分分类（需实时直连数据；无数据时回落行业分类）">涨停原因</button>
-                    <button class="sub-tab${gran === 'fine' ? ' active' : ''}" data-fp-gran="fine" title="细粒度行业：科技成长拆分为 半导体与元件/消费电子/软件与AI/通信/传媒游戏，高端制造拆分为 新能源/汽车/机械军工">细行业</button>
-                    <button class="sub-tab${gran === 'coarse' ? ' active' : ''}" data-fp-gran="coarse" title="粗粒度行业：十大板块（科技成长/高端制造等合并展示）">粗行业</button>
+                    ${thsZtBtn}
+                    <button class="sub-tab${gran === 'ths' ? ' active' : ''}" data-fp-gran="ths" title="同花顺概念（最强风口接口，无数据时回落行业分类）">同花顺概念</button>
+                    <button class="sub-tab${gran === 'reason' ? ' active' : ''}" data-fp-gran="reason" title="涨停原因：按 reason_type 的 + 号拆分分类（无数据时回落行业分类）">涨停原因</button>${industryBtns}${imageLink}
                 </div>
             </div>
             <div class="fp-zt-split">
@@ -3347,6 +3375,7 @@ const FupanRenderer = (function () {
             stockSector,
             stockCats,
             sparkSvg,
+            hasThsBoardGroups,
             sectorGranularity,
             INDUSTRY_TO_SECTOR,
             SECTOR_FINE,

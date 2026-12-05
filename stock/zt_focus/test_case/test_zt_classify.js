@@ -1,0 +1,108 @@
+/** TODO67 涨停分类单测：解析 / 题材过滤 / 排序 / URL / 诊断注入  node test_case/test_zt_classify.js */
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+
+const CODE = fs.readFileSync(path.join(__dirname, '..', 'vendor', 'zt_proxy_adapter.js'), 'utf8');
+let passed = 0, failed = 0;
+function assert(name, ok) {
+    if (ok) { passed++; console.log('PASS ' + name); }
+    else { failed++; console.log('FAIL ' + name); }
+}
+
+function NativeXHR() {
+    this.lastUrl = '';
+    this.addEventListener = function () {};                             // ProxiedXHR 挂 load 监听用
+    this.open = function (method, url) { this.lastUrl = String(url); };  // 记录改写后的最终 URL
+}
+
+// 最小桩：仅需让 IIFE 顶层跑通
+const ctx = {
+    console, Object, Array, JSON, Math, Number, String, isFinite, Date,
+    encodeURIComponent, parseInt, parseFloat, RegExp, Error,
+    setInterval: function () { return 1; }, clearInterval: function () {}, setTimeout: function () { return 1; },
+    MutationObserver: function () { this.observe = function () {}; },
+    location: { protocol: 'https:', hash: '', pathname: '/zt_focus/', search: '' },
+    Request: function (url) { this.url = url; },
+    document: {
+        documentElement: {},
+        addEventListener: function () {},
+        createElement: function () { return { textContent: '', style: {}, classList: { contains: function () { return false; } } }; },
+        querySelector: function () { return null; },
+        querySelectorAll: function () { return []; },
+        head: { appendChild: function () {} },
+        body: { classList: { add: function () {}, toggle: function () {} } }
+    }
+};
+ctx.window = ctx;
+ctx.XMLHttpRequest = NativeXHR;
+vm.createContext(ctx);
+vm.runInContext(CODE, ctx);
+
+const F = ctx.__ZT_FILTER_DEBUG__;
+assert('暴露 __ZT_FILTER_DEBUG__.classify 调试入口', !!F && !!F.classify && typeof F.classify.parse === 'function');
+const C = F.classify;
+
+// ---------- URL 生成 ----------
+assert('分类 URL：date 去横线', C.classifyUrl('2026-12-04') === 'https://ozone.10jqka.com.cn/open/api/draw_lots/v1/rank/board_group_data?date=20261204');
+assert('简图 URL：date 去横线', C.summaryImageUrl('2026-12-04') === 'https://ozone.10jqka.com.cn/open/api/draw_lots/v1/rank/summary_image?date=20261204');
+assert('rank 接口走代理（无 CORS 头，必须代理）', (() => {
+    const xhr = new ctx.XMLHttpRequest();
+    xhr.open('GET', 'https://ozone.10jqka.com.cn/open/api/draw_lots/v1/rank/board_group_data?date=20261204');
+    return xhr.lastUrl.indexOf('/proxy?target=') > 0 && xhr.lastUrl.indexOf('board_group_data') > 0;
+})());
+
+// ---------- parseBoardGroup ----------
+const PAYLOAD = {
+    status_code: 0,
+    data: {
+        tab_list: [{
+            tab_name: '机器人', stock_num: 3, board_list: [{
+                board_name: '人形机器人', stock_num: 3, tab_data: [
+                    { stock_code: '600519', stock_name: '贵州茅台', rise: 10.01 },
+                    { stock_code: '000001', stock_name: '平安银行', rise: 10.02 },
+                    { stock_code: '300001.SZ', stock_name: '创业板A', rise: 20.01 },
+                    { stock_code: '600519', stock_name: '贵州茅台', rise: 10.01 }  // 同题材重复代码去重
+                ]
+            }]
+        }, {
+            tab_name: '算力', stock_num: 1, board_list: [{
+                board_name: 'CPO', stock_num: 1, tab_data: [{ stock_code: '600519', stock_name: '贵州茅台' }]
+            }]
+        }, { tab_name: '', board_list: [] }]
+    }
+};
+const parsed = C.parse(PAYLOAD);
+assert('解析题材：2 个有效题材（空名剔除）', parsed.groups.length === 2 && parsed.groups[0].name === '机器人');
+assert('题材代码去重 + 后缀剥离 + 补零', parsed.groups[0].codes.join(',') === '600519,000001,300001');
+assert('题材 num：接口值优先', parsed.groups[0].num === 3);
+assert('byCode 交叉题材：600519 属于 [机器人, 算力]', parsed.byCode['600519'].join(',') === '机器人,算力');
+assert('异常响应返回空结构', C.parse(null).groups.length === 0 && C.parse({ status_code: 1, data: {} }).groups.length === 0);
+
+// ---------- pickCodes ----------
+assert('全部 → 涨停池代码原序', C.pickCodes(parsed.groups, ['600519', '300001', '000001'], '__all__').join(',') === '600519,300001,000001');
+assert('题材 → 该题材代码', C.pickCodes(parsed.groups, ['600519', '300001'], '算力').join(',') === '600519');
+assert('未知题材 → 空列表', C.pickCodes(parsed.groups, ['600519'], '不存在').length === 0);
+assert('题材列表为空 → 空列表', C.pickCodes(null, ['600519'], '机器人').length === 0);
+
+// ---------- sortRows ----------
+const ROWS = [
+    { code: '600519', name: '贵州茅台', change_rate: 10.01, high_days_value: 65537, first_limit_up_time: 1764500000, last_limit_up_time: 1764501000 },
+    { code: '000001', name: '平安银行', change_rate: 20.02, high_days_value: 131073, first_limit_up_time: 1764500500, last_limit_up_time: 1764500500 },
+    { code: '300001', name: '创业板A', change_rate: 5.00, first_limit_up_time: 0, last_limit_up_time: 0 }
+];
+assert('按涨幅降序', C.sortRows(ROWS, 'change', true)[0].code === '000001');
+assert('按涨幅升序', C.sortRows(ROWS, 'change', false)[0].code === '300001');
+assert('按板数降序（131073→2板 在前）', C.sortRows(ROWS, 'lb', true)[0].code === '000001');
+assert('按首次涨停降序（无效时间恒排末尾）', C.sortRows(ROWS, 'first', true)[0].code === '000001');
+assert('按首次涨停升序（无效时间仍排末尾）', C.sortRows(ROWS, 'first', false)[2].code === '300001');
+assert('按名称中文典序升序（创<贵<平）', C.sortRows(ROWS, 'name', false)[0].name === '创业板A');
+
+// ---------- 诊断注入 + URL 换日 ----------
+C.inject(PAYLOAD, ['600519', '000001'], '20261204');
+assert('注入后 groups/ztCodes/date 可读',
+    C.groups().length === 2 && C.ztCodes().join(',') === '600519,000001' && C.date() === '20261204');
+assert('独立打开时面板未激活（无 DOM）', C.isActive() === false);
+
+console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
+process.exit(failed ? 1 : 0);

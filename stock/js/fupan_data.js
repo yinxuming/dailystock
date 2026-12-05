@@ -12,7 +12,7 @@
  *    - 历史交易日数据（< 今天）：localStorage永久缓存（历史数据不变）
  *    - 当日数据：当日缓存（复用StockAPI.getDailyCache，当日CI更新后次日自动失效）
  *    - summary：当日缓存
- *    - 实时字段（分时预览/涨停原因/详情）：独立缓存，盘中实时请求，收盘后24小时有效，不写回GitHub
+ *    - 实时字段（分时预览/涨停原因/详情/涨停题材分类）：独立缓存，盘中实时请求，收盘后24小时有效，不写回GitHub
  * 3. 数据加工：可用交易日列表、趋势序列提取、数值格式化
  *
  * 数据结构（后端fupan模块落盘）：
@@ -312,14 +312,15 @@ const FupanData = (function () {
      */
     function pickVolatileRows(list) {
         return (Array.isArray(list) ? list : [])
-            .filter(s => s && s.code && (s.timePreview || s.reasonInfo || s.reasonType))
+            .filter(s => s && s.code && (s.timePreview || s.reasonInfo || s.reasonType || s.thsBoardGroupNames))
             .map(s => ({
                 code: String(s.code),
                 timePreview: s.timePreview || null,
                 reasonType: s.reasonType || '',
                 reasonInfo: s.reasonInfo || '',
                 sealRateYear: s.sealRateYear ?? null,
-                thsConcepts: Array.isArray(s.thsConcepts) ? s.thsConcepts : []
+                thsConcepts: Array.isArray(s.thsConcepts) ? s.thsConcepts : [],
+                thsBoardGroupNames: Array.isArray(s.thsBoardGroupNames) ? s.thsBoardGroupNames : []
             }));
     }
 
@@ -343,11 +344,15 @@ const FupanData = (function () {
                 if (v.reasonInfo) s.reasonInfo = v.reasonInfo;
                 if (v.sealRateYear !== null && v.sealRateYear !== undefined) s.sealRateYear = v.sealRateYear;
                 if (v.thsConcepts && v.thsConcepts.length) s.thsConcepts = v.thsConcepts;
+                if (v.thsBoardGroupNames && v.thsBoardGroupNames.length) s.thsBoardGroupNames = v.thsBoardGroupNames;
             });
         };
         apply(out.ztpool, pools.zt);
         apply(out.dtpool, pools.dt);
         apply(out.zbpool, pools.zb);
+        if (payload && Array.isArray(payload.boardGroups) && payload.boardGroups.length) {
+            out.thsBoardGroupData = cloneDay(payload.boardGroups);
+        }
         out.thsEnriched = true;
         out.realtimeAt = payload.savedAt;
         return out;
@@ -362,13 +367,14 @@ const FupanData = (function () {
     function saveVolatile(compact, day) {
         const payload = {
             savedAt: Date.now(),
+            boardGroups: Array.isArray(day && day.thsBoardGroupData) ? cloneDay(day.thsBoardGroupData) : [],
             pools: {
                 zt: pickVolatileRows(day && day.ztpool),
                 dt: pickVolatileRows(day && day.dtpool),
                 zb: pickVolatileRows(day && day.zbpool)
             }
         };
-        const any = payload.pools.zt.length || payload.pools.dt.length || payload.pools.zb.length;
+        const any = payload.pools.zt.length || payload.pools.dt.length || payload.pools.zb.length || payload.boardGroups.length;
         if (!any) return day;
         volatileDayCache.set(compact, payload);
         try {
@@ -388,7 +394,7 @@ const FupanData = (function () {
         if (!payload.pools || !Array.isArray(payload.pools.zt)) payload.pools = { zt: [], dt: [], zb: [] };
         let row = payload.pools.zt.find(r => String(r.code) === String(code));
         if (!row) {
-            row = { code: String(code), timePreview: null, reasonType: '', reasonInfo: '', sealRateYear: null, thsConcepts: [] };
+            row = { code: String(code), timePreview: null, reasonType: '', reasonInfo: '', sealRateYear: null, thsConcepts: [], thsBoardGroupNames: [] };
             payload.pools.zt.push(row);
         }
         if (detail.timePreview) row.timePreview = detail.timePreview;
@@ -405,7 +411,7 @@ const FupanData = (function () {
     /**
      * 统一实时字段增强入口：github 缓存模式与 realtime 模式都会调用。
      * 盘中每次实时请求；已收盘后命中24小时缓存，过期再请求。
-     * 只补同花顺字段（概念/涨停原因/近一年封板率/分时预览），不替换三池、统计、评分。
+     * 只补同花顺字段（概念/涨停原因/近一年封板率/分时预览/涨停题材分类），不替换三池、统计、评分。
      * @param {string} dateStr YYYY-MM-DD
      * @param {Object} data 基准 day
      * @param {{force?: boolean}} [opts] force=true 跳过缓存强制实时请求
@@ -416,14 +422,17 @@ const FupanData = (function () {
         const compact = toCompact(dateStr);
         const force = !!(opts && opts.force);
         const intraday = isIntraday(dateStr);
-        const zt = Array.isArray(data.ztpool) ? data.ztpool : [];
-        const needEnrich = zt.some(s => !s.timePreview || !s.reasonInfo || !s.reasonType);
-        if (!needEnrich && !force) return data;
 
+        // 收盘后先查24小时缓存：即使该日题材分类为空也复用，避免空结果反复请求
         if (!intraday && !force) {
             const cached = volatileCached(compact);
             if (isVolatileFresh(cached)) return applyVolatile(data, cached);
         }
+        const zt = Array.isArray(data.ztpool) ? data.ztpool : [];
+        const hasBoard = Array.isArray(data.thsBoardGroupData) && data.thsBoardGroupData.length > 0
+            && zt.some(s => Array.isArray(s.thsBoardGroupNames) && s.thsBoardGroupNames.length > 0);
+        const needEnrich = !hasBoard || zt.some(s => !s.timePreview || !s.reasonInfo || !s.reasonType);
+        if (!needEnrich && !force) return data;
         if (enrichFailed.has(dateStr) && !force) return data;
 
         const key = 'volatile:' + compact;

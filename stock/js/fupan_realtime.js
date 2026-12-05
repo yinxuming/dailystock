@@ -9,9 +9,11 @@
  *   - /dataapi/limit_up/lower_limit_pool 跌停池
  *   - /dataapi/limit_up/open_limit_pool  炸板池
  *   - /dataapi/limit_up/block_top        最强风口：同花顺概念 + reason_info（详细原因长文本）
+ *   - /open/api/draw_lots/v1/rank/board_group_data  涨停题材分类树（TODO66）
+ *   - /open/api/draw_lots/v1/rank/summary_image     当日涨停完整分类简图（仅生成URL）
  *
  * 设计：
- * 1. 一次刷新固定 4 个同花顺请求（3 池 + 最强风口），当日再并发 2 个大盘快照请求
+ * 1. 一次刷新固定 5 个同花顺请求（3 池 + 最强风口 + 涨停题材分类），当日再并发 2 个大盘快照请求
  *    （东财指数 JSON + 乐咕涨跌家数 HTML），池接口用大 limit 尽量避免翻页；
  * 2. reason_info 仅内存/本机缓存，不写入回写 GitHub 的 payload（体积过大）；
  * 3. 同一股票详情（分时预览/原因）按需拉取并缓存，避免每次渲染重复请求；
@@ -20,6 +22,8 @@
 const FupanRealtime = (function () {
 
     const THS_BASE = 'https://data.10jqka.com.cn/dataapi/limit_up';
+    // 涨停题材分类接口（TODO66）：与涨停聚焦页 rank 榜单同源
+    const THS_RANK_BASE = 'https://ozone.10jqka.com.cn/open/api/draw_lots/v1/rank';
     // 大盘实时快照：指数走东财 ulist.np（与 Python 采集器同口径）；
     // 涨跌家数走乐咕市场活跃度页（akshare stock_market_activity_legu 同源，实时刷新）。
     const EM_INDEX_BASE = 'https://push2.eastmoney.com/api/qt/ulist.np/get';
@@ -99,6 +103,16 @@ const FupanRealtime = (function () {
     /** 最强风口 URL（一次拿全部概念板块 + 成分股 reason_info） */
     function blockTopUrl(date) {
         return THS_BASE + '/block_top?filter=' + encodeURIComponent(FILTER) + '&date=' + date + '&_=' + Date.now();
+    }
+
+    /** 涨停题材分类列表 URL（TODO66：date=YYYYMMDD） */
+    function boardGroupUrl(date) {
+        return THS_RANK_BASE + '/board_group_data?date=' + String(date || '').replace(/-/g, '');
+    }
+
+    /** 当日涨停完整分类简图 URL（TODO66：仅生成链接，不解析图片） */
+    function summaryImageUrl(date) {
+        return THS_RANK_BASE + '/summary_image?date=' + String(date || '').replace(/-/g, '');
     }
 
     /** 大盘指数实时 URL（东财 ulist.np，字段口径与 fupan/collectors.py 一致） */
@@ -258,6 +272,67 @@ const FupanRealtime = (function () {
     }
 
     /**
+     * 解析涨停题材分类列表（TODO66）：data.tab_list[] -> 可落盘分类树 + 代码到题材名映射。
+     * 接口失败/结构异常时返回空结构，不影响三池原有逻辑。
+     * @param {Object} resp board_group_data 响应
+     * @returns {{tabs:Array, byCode:Map}} tabs 可 JSON 序列化；byCode 供逐股投影
+     */
+    function parseBoardGroupData(resp) {
+        const tabs = [];
+        const byCode = new Map();
+        const list = (resp && resp.status_code === 0 && resp.data && Array.isArray(resp.data.tab_list))
+            ? resp.data.tab_list : [];
+        list.forEach(tab => {
+            const tabName = String((tab && tab.tab_name) || '').trim();
+            if (!tabName) return;
+            const boardList = (Array.isArray(tab.board_list) ? tab.board_list : []).map(board => {
+                const stocks = (Array.isArray(board && board.tab_data) ? board.tab_data : []).map(s => {
+                    const code = normCode(s && (s.stock_code || s.ths_code));
+                    if (code) {
+                        const groups = byCode.get(code) || [];
+                        if (!groups.includes(tabName)) groups.push(tabName);
+                        byCode.set(code, groups);
+                    }
+                    return {
+                        code,
+                        name: String((s && s.stock_name) || ''),
+                        rise: num(s && s.rise)
+                    };
+                }).filter(s => s.code);
+                return {
+                    boardName: String((board && board.board_name) || ''),
+                    boardNum: num(board && board.board_num),
+                    stockNum: num(board && board.stock_num) ?? stocks.length,
+                    stocks
+                };
+            });
+            const counted = boardList.reduce((n, b) => n + b.stocks.length, 0);
+            tabs.push({
+                tabName,
+                stockNum: num(tab && tab.stock_num) ?? counted,
+                boardList
+            });
+        });
+        return { tabs, byCode };
+    }
+
+    /**
+     * 把题材分类名按代码投影到池条目（TODO66：分类粒度 ths_zt 直接读取该字段）。
+     * @param {Object} day 目标 day
+     * @param {Map} byCode parseBoardGroupData 的 byCode
+     */
+    function applyBoardGroups(day, byCode) {
+        if (!day || !byCode || !byCode.size) return;
+        ['ztpool', 'dtpool', 'zbpool'].forEach(key => {
+            (Array.isArray(day[key]) ? day[key] : []).forEach(s => {
+                if (!s || !s.code) return;
+                const groups = byCode.get(String(s.code));
+                if (groups && groups.length) s.thsBoardGroupNames = groups.slice();
+            });
+        });
+    }
+
+    /**
      * 空 day 骨架：GitHub 完全没有缓存时也能渲染四个子tab。
      * 结构必须与私有仓库 fetch_day 落盘一致（indices 是数组、ladder 是数组），
      * 否则 renderMarket 的 .slice() 等会直接抛错。
@@ -400,10 +475,12 @@ const FupanRealtime = (function () {
      * 合并实时池与大盘快照到基准 day：
      * - 池/当日统计/情绪计数实时更新；
      * - 指数/涨跌家数/全A成交额有实时快照时覆盖，失败保留缓存；板块与评分沿用缓存；
-     * - 缓存已有逐股字段（行业/龙虎榜/封成比/recentZt）按代码回填，避免重复请求。
+     * - 缓存已有逐股字段（行业/龙虎榜/封成比/recentZt）按代码回填，避免重复请求；
+     * - 涨停题材分类树与逐股题材名写入 day，供 TODO66 新分类粒度使用。
      * @param {Object} [market] fetchMarketSnapshot 结果
+     * @param {{tabs:Array, byCode:Map}} [boardGroups] parseBoardGroupData 结果
      */
-    function mergeRealtime(base, pools, blocks, dateNorm, market) {
+    function mergeRealtime(base, pools, blocks, dateNorm, market, boardGroups) {
         const d = String(dateNorm || '').replace(/-/g, '');
         // 缓存日期为 YYYY-MM-DD，调用入参为 YYYYMMDD，统一紧凑格式再比较
         const baseOk = base && String(base.date || '').replace(/-/g, '') === d;
@@ -422,6 +499,10 @@ const FupanRealtime = (function () {
         });
         day.dtpool = (pools.dt || []).map(s => Object.assign({}, s));
         day.zbpool = (pools.zb || []).map(s => Object.assign({}, s));
+        if (boardGroups && Array.isArray(boardGroups.tabs) && boardGroups.tabs.length) {
+            day.thsBoardGroupData = clone(boardGroups.tabs);
+        }
+        applyBoardGroups(day, boardGroups && boardGroups.byCode);
 
         const zc = day.ztpool.length;
         const dc = day.dtpool.length;
@@ -454,14 +535,15 @@ const FupanRealtime = (function () {
     /**
      * 对 GitHub 已有缓存的 day 只补同花顺字段（涨停原因/近一年封板率/分时预览/所属概念），
      * **不替换三池、不改统计与评分**——同花顺池与东财池口径不完全一致，替换会改变涨停数等指标。
-     * 用于实时模式下浏览有缓存的历史日，让"同花顺概念/涨停原因"分类有数据。
+     * 用于实时模式下浏览有缓存的历史日，让"同花顺概念/涨停原因/同花顺涨停"分类有数据。
      * @param {Object} base GitHub 缓存的 day
      * @param {{zt?: Array, dt?: Array, zb?: Array}} pools 实时池行
      * @param {Object} maps buildBlockMaps 结果
      * @param {Object} [market] fetchMarketSnapshot 结果
+     * @param {{tabs:Array, byCode:Map}} [boardGroups] parseBoardGroupData 结果
      * @returns {Object} 新对象（不改入参）
      */
-    function enrichRealtime(base, pools, maps, market) {
+    function enrichRealtime(base, pools, maps, market, boardGroups) {
         const day = clone(base || skeletonDay(''));
         const indexBy = rows => {
             const m = new Map();
@@ -488,6 +570,10 @@ const FupanRealtime = (function () {
         apply(day.ztpool, 'zt');
         apply(day.dtpool, 'dt');
         apply(day.zbpool, 'zb');
+        if (boardGroups && Array.isArray(boardGroups.tabs) && boardGroups.tabs.length) {
+            day.thsBoardGroupData = clone(boardGroups.tabs);
+        }
+        applyBoardGroups(day, boardGroups && boardGroups.byCode);
         applyMarketSnapshot(day, market);
         day.thsEnriched = true;
         day.realtimeAt = Date.now();
@@ -520,7 +606,7 @@ const FupanRealtime = (function () {
     }
 
     /**
-     * 实时取整天数据：3 个池 + 最强风口 + 可选大盘快照并发；
+     * 实时取整天数据：3 个池 + 最强风口 + 涨停题材分类 + 可选大盘快照并发；
      * 任一接口失败只影响对应部分，其余用 base 缓存兜底（"原有逻辑走兜底"）。
      * @param {Function} [requestText] StockAPI.requestText（乐咕 HTML 文本请求）
      * @param {{enrichOnly?: boolean, market?: boolean}} [opts] market=true 时拉大盘实时快照
@@ -530,7 +616,7 @@ const FupanRealtime = (function () {
         const marketTask = (opts && opts.market)
             ? fetchMarketSnapshot(request, requestText)
             : Promise.resolve(null);
-        const [zt, dt, zb, blocksResp, market] = await Promise.all([
+        const [zt, dt, zb, blocksResp, boardResp, market] = await Promise.all([
             fetchPool('zt', d, request),
             fetchPool('dt', d, request),
             fetchPool('zb', d, request),
@@ -538,19 +624,24 @@ const FupanRealtime = (function () {
                 console.warn('最强风口拉取失败:', e.message);
                 return null;
             }),
+            request(boardGroupUrl(d)).catch(e => {
+                console.warn('涨停题材分类拉取失败:', e.message);
+                return null;
+            }),
             marketTask
         ]);
         const maps = buildBlockMaps(blocksResp);
+        const boardGroups = parseBoardGroupData(boardResp);
         // enrichOnly：GitHub 已有该日完整缓存，只补同花顺字段（不动三池/统计/评分）
         if (opts && opts.enrichOnly && base && Array.isArray(base.ztpool) && base.ztpool.length) {
-            return enrichRealtime(base, { zt: zt || [], dt: dt || [], zb: zb || [] }, maps, market);
+            return enrichRealtime(base, { zt: zt || [], dt: dt || [], zb: zb || [] }, maps, market, boardGroups);
         }
         const pools = {
             zt: zt || (base && base.ztpool) || [],
             dt: dt || (base && base.dtpool) || [],
             zb: zb || (base && base.zbpool) || []
         };
-        return mergeRealtime(base, pools, maps, d, market);
+        return mergeRealtime(base, pools, maps, d, market, boardGroups);
     }
 
     /**
@@ -622,8 +713,9 @@ const FupanRealtime = (function () {
     return {
         THS_BASE, POOL_PATHS, POOL_FIELDS,
         num, fmtTime, decodeHighDays, normCode,
-        poolUrl, blockTopUrl, indexSpotUrl,
-        normalizeRow, parsePoolResponse, buildBlockMaps, parseIndexSpot, parseActivityHtml,
+        poolUrl, blockTopUrl, boardGroupUrl, summaryImageUrl, indexSpotUrl,
+        normalizeRow, parsePoolResponse, buildBlockMaps, parseBoardGroupData,
+        parseIndexSpot, parseActivityHtml,
         skeletonDay, buildSummaryEntry, missingTradingDates, nowStr,
         mergeRealtime, enrichRealtime, stripVolatile, applyMarketSnapshot, fetchMarketSnapshot,
         fetchPool, fetchRealtimeDay, fetchStockDetail, clearDetailCache,
