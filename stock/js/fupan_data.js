@@ -12,6 +12,7 @@
  *    - 历史交易日数据（< 今天）：localStorage永久缓存（历史数据不变）
  *    - 当日数据：当日缓存（复用StockAPI.getDailyCache，当日CI更新后次日自动失效）
  *    - summary：当日缓存
+ *    - 实时字段（分时预览/涨停原因/详情）：独立缓存，盘中实时请求，收盘后24小时有效，不写回GitHub
  * 3. 数据加工：可用交易日列表、趋势序列提取、数值格式化
  *
  * 数据结构（后端fupan模块落盘）：
@@ -47,6 +48,8 @@ const FupanData = (function () {
     const DATA_SOURCE_KEY = 'fupan_data_source';
     const REALTIME_INTERVAL_KEY = 'fupan_realtime_interval';
     const REALTIME_LAST_PREFIX = 'fupan_realtime_last_'; // + YYYYMMDD，节流用
+    const VOLATILE_CACHE_PREFIX = 'fupan_volatile_';     // + YYYYMMDD，实时增强字段独立缓存
+    const VOLATILE_TTL_MS = 24 * 60 * 60 * 1000;         // 已收盘后实时字段缓存24小时
     const DEFAULT_SOURCE = 'github';
     const DEFAULT_REALTIME_INTERVAL = 3;
 
@@ -55,6 +58,8 @@ const FupanData = (function () {
     let dayCache = new Map();         // dateStr -> day对象（内存）
     let inFlight = new Map();         // dateStr -> Promise（去重并发请求）
     let realtimeDayCache = new Map(); // dateStr -> 实时day（会话内，配合间隔节流）
+    let volatileDayCache = new Map(); // compact -> {savedAt, pools}，实时增强字段缓存
+    let volatileInFlight = new Map(); // compact -> Promise，实时增强请求去重
 
     // ===== 内部工具 =====
 
@@ -255,36 +260,215 @@ const FupanData = (function () {
     // 同花顺字段增强失败过的日期（会话内不再重试，避免反复打接口）
     const enrichFailed = new Set();
 
-    /**
-     * 实时模式下浏览 GitHub 已有缓存的日子：只补同花顺字段（概念/涨停原因/近一年封板率/分时预览），
-     * 三池、统计、评分原样保留。每个日期只请求一次（历史日结果本机永久缓存）。
-     * @param {string} dateStr YYYY-MM-DD
-     * @param {Object} data GitHub 缓存的 day
-     * @returns {Promise<Object>} 增强后的 day；失败时原样返回（原逻辑兜底）
-     */
-    async function enrichIfNeeded(dateStr, data) {
-        if (!data || data.thsEnriched || enrichFailed.has(dateStr)) return data;
-        try {
-            return await collectRealtime(dateStr, true, { base: data, noBase: true, enrichOnly: true });
-        } catch (e) {
-            enrichFailed.add(dateStr);
-            console.warn('同花顺字段增强失败，按 GitHub 缓存原样展示:', dateStr, e.message);
-            return data;
-        }
+    /** 深拷贝 day（实时增强不污染传入的 GitHub 缓存对象） */
+    function cloneDay(obj) {
+        return JSON.parse(JSON.stringify(obj || {}));
     }
 
-    /** 清除实时节流，下次强制重拉（手动刷新按钮用） */
+    /**
+     * 是否盘中：仅今天 + 交易时段按实时处理；其余时段按已收盘处理。
+     * @param {string} dateStr YYYY-MM-DD
+     * @returns {boolean}
+     */
+    function isIntraday(dateStr) {
+        return dateStr === StockAPI.todayStr()
+            && typeof FupanRealtime !== 'undefined'
+            && typeof FupanRealtime.isTradingWindow === 'function'
+            && FupanRealtime.isTradingWindow();
+    }
+
+    /**
+     * 读取实时字段缓存（内存 → localStorage）。
+     * @param {string} compact YYYYMMDD
+     * @returns {{savedAt:number, pools:Object}|null}
+     */
+    function volatileCached(compact) {
+        if (volatileDayCache.has(compact)) return volatileDayCache.get(compact);
+        try {
+            const raw = localStorage.getItem(VOLATILE_CACHE_PREFIX + compact);
+            if (!raw) return null;
+            const payload = JSON.parse(raw);
+            if (!payload || !Number.isFinite(payload.savedAt) || !payload.pools) return null;
+            volatileDayCache.set(compact, payload);
+            return payload;
+        } catch (e) { return null; }
+    }
+
+    /**
+     * 实时字段缓存是否仍在24小时有效期内（时间倒流视为失效）。
+     * @param {Object} payload volatileCached 的结果
+     * @returns {boolean}
+     */
+    function isVolatileFresh(payload) {
+        if (!payload || !Number.isFinite(payload.savedAt)) return false;
+        const age = Date.now() - payload.savedAt;
+        return age >= 0 && age < VOLATILE_TTL_MS;
+    }
+
+    /**
+     * 从一个池中提取需要实时请求、且不进入 GitHub 缓存的字段。
+     * @param {Array} list 池数组
+     * @returns {Array} 精简后的逐股字段
+     */
+    function pickVolatileRows(list) {
+        return (Array.isArray(list) ? list : [])
+            .filter(s => s && s.code && (s.timePreview || s.reasonInfo || s.reasonType))
+            .map(s => ({
+                code: String(s.code),
+                timePreview: s.timePreview || null,
+                reasonType: s.reasonType || '',
+                reasonInfo: s.reasonInfo || '',
+                sealRateYear: s.sealRateYear ?? null,
+                thsConcepts: Array.isArray(s.thsConcepts) ? s.thsConcepts : []
+            }));
+    }
+
+    /**
+     * 把缓存的实时字段按代码回填到 day，不覆盖三池/统计/评分。
+     * @param {Object} day 目标 day
+     * @param {Object} payload volatileCached 的结果
+     * @returns {Object} 回填后的新 day
+     */
+    function applyVolatile(day, payload) {
+        const out = cloneDay(day);
+        const pools = (payload && payload.pools) || {};
+        const apply = (list, rows) => {
+            const map = new Map((rows || []).map(r => [String(r.code), r]));
+            (Array.isArray(list) ? list : []).forEach(s => {
+                if (!s || !s.code) return;
+                const v = map.get(String(s.code));
+                if (!v) return;
+                if (v.timePreview) s.timePreview = v.timePreview;
+                if (v.reasonType) s.reasonType = v.reasonType;
+                if (v.reasonInfo) s.reasonInfo = v.reasonInfo;
+                if (v.sealRateYear !== null && v.sealRateYear !== undefined) s.sealRateYear = v.sealRateYear;
+                if (v.thsConcepts && v.thsConcepts.length) s.thsConcepts = v.thsConcepts;
+            });
+        };
+        apply(out.ztpool, pools.zt);
+        apply(out.dtpool, pools.dt);
+        apply(out.zbpool, pools.zb);
+        out.thsEnriched = true;
+        out.realtimeAt = payload.savedAt;
+        return out;
+    }
+
+    /**
+     * 保存整天实时增强结果（仅逐股实时字段，不落 GitHub 缓存）。
+     * @param {string} compact YYYYMMDD
+     * @param {Object} day 已增强的 day
+     * @returns {Object} 回填后的 day
+     */
+    function saveVolatile(compact, day) {
+        const payload = {
+            savedAt: Date.now(),
+            pools: {
+                zt: pickVolatileRows(day && day.ztpool),
+                dt: pickVolatileRows(day && day.dtpool),
+                zb: pickVolatileRows(day && day.zbpool)
+            }
+        };
+        const any = payload.pools.zt.length || payload.pools.dt.length || payload.pools.zb.length;
+        if (!any) return day;
+        volatileDayCache.set(compact, payload);
+        try {
+            localStorage.setItem(VOLATILE_CACHE_PREFIX + compact, JSON.stringify(payload));
+        } catch (e) { /* 存储满时仅保留内存缓存 */ }
+        return applyVolatile(day, payload);
+    }
+
+    /**
+     * 把单只股票详情并入实时字段缓存（详情弹窗按需取数后复用）。
+     * @param {string} compact YYYYMMDD
+     * @param {string} code 股票代码
+     * @param {Object} detail 详情字段
+     */
+    function saveVolatileDetail(compact, code, detail) {
+        const payload = volatileCached(compact) || { savedAt: Date.now(), pools: { zt: [], dt: [], zb: [] } };
+        if (!payload.pools || !Array.isArray(payload.pools.zt)) payload.pools = { zt: [], dt: [], zb: [] };
+        let row = payload.pools.zt.find(r => String(r.code) === String(code));
+        if (!row) {
+            row = { code: String(code), timePreview: null, reasonType: '', reasonInfo: '', sealRateYear: null, thsConcepts: [] };
+            payload.pools.zt.push(row);
+        }
+        if (detail.timePreview) row.timePreview = detail.timePreview;
+        if (detail.reasonType) row.reasonType = detail.reasonType;
+        if (detail.reasonInfo) row.reasonInfo = detail.reasonInfo;
+        if (detail.sealRateYear !== null && detail.sealRateYear !== undefined) row.sealRateYear = detail.sealRateYear;
+        payload.savedAt = Date.now();
+        volatileDayCache.set(compact, payload);
+        try {
+            localStorage.setItem(VOLATILE_CACHE_PREFIX + compact, JSON.stringify(payload));
+        } catch (e) { /* 存储满时仅保留内存缓存 */ }
+    }
+
+    /**
+     * 统一实时字段增强入口：github 缓存模式与 realtime 模式都会调用。
+     * 盘中每次实时请求；已收盘后命中24小时缓存，过期再请求。
+     * 只补同花顺字段（概念/涨停原因/近一年封板率/分时预览），不替换三池、统计、评分。
+     * @param {string} dateStr YYYY-MM-DD
+     * @param {Object} data 基准 day
+     * @param {{force?: boolean}} [opts] force=true 跳过缓存强制实时请求
+     * @returns {Promise<Object>} 增强后的 day；失败时原样返回
+     */
+    async function enrichVolatileIfNeeded(dateStr, data, opts = {}) {
+        if (!data) return data;
+        const compact = toCompact(dateStr);
+        const force = !!(opts && opts.force);
+        const intraday = isIntraday(dateStr);
+        const zt = Array.isArray(data.ztpool) ? data.ztpool : [];
+        const needEnrich = zt.some(s => !s.timePreview || !s.reasonInfo || !s.reasonType);
+        if (!needEnrich && !force) return data;
+
+        if (!intraday && !force) {
+            const cached = volatileCached(compact);
+            if (isVolatileFresh(cached)) return applyVolatile(data, cached);
+        }
+        if (enrichFailed.has(dateStr) && !force) return data;
+
+        const key = 'volatile:' + compact;
+        if (volatileInFlight.has(key)) return volatileInFlight.get(key);
+        const task = (async () => {
+            try {
+                const enhanced = await collectRealtime(dateStr, true, { base: data, noBase: true, enrichOnly: true });
+                return saveVolatile(compact, enhanced);
+            } catch (e) {
+                enrichFailed.add(dateStr);
+                console.warn('实时字段增强失败，按缓存原样展示:', dateStr, e.message);
+                return data;
+            }
+        })();
+        volatileInFlight.set(key, task);
+        try { return await task; } finally { volatileInFlight.delete(key); }
+    }
+
+    /** 兼容旧调用名：统一走实时字段增强入口 */
+    async function enrichIfNeeded(dateStr, data) {
+        return enrichVolatileIfNeeded(dateStr, data);
+    }
+
+    /** 清除实时节流与实时字段缓存，下次强制重拉（手动刷新按钮用） */
     function clearRealtimeThrottle(dateStr) {
         const compact = toCompact(dateStr);
         realtimeDayCache.delete(compact);
-        try { localStorage.removeItem(REALTIME_LAST_PREFIX + compact); } catch (e) { /* 忽略 */ }
+        volatileDayCache.delete(compact);
+        volatileInFlight.delete('volatile:' + compact);
+        enrichFailed.delete(dateStr);
+        try {
+            localStorage.removeItem(REALTIME_LAST_PREFIX + compact);
+            localStorage.removeItem(VOLATILE_CACHE_PREFIX + compact);
+        } catch (e) { /* 忽略 */ }
     }
 
     /**
-     * 按需拉取单只股票的实时详情（分时预览/涨停原因），用于缓存模式下的弹窗
-     * 详情会合入内存中的 day，避免同一次浏览重复请求
+     * 按需拉取单只股票的实时详情（分时预览/涨停原因），用于缓存模式下的弹窗。
+     * 已收盘后复用24小时内的实时字段缓存；盘中按实时请求。
+     * @param {string} dateStr YYYY-MM-DD
+     * @param {string} code 股票代码
+     * @returns {Promise<Object>} 详情字段
      */
     async function getStockDetail(dateStr, code) {
+        const compact = toCompact(dateStr);
         const day = dayCache.get(dateStr);
         const stock = day && (day.ztpool || []).find(s => String(s.code) === String(code));
         const knownType = (stock && stock.reasonType) || '';
@@ -292,9 +476,34 @@ const FupanData = (function () {
         if (stock && stock.timePreview && stock.reasonInfo) {
             return { timePreview: stock.timePreview, reasonType: stock.reasonType, reasonInfo: stock.reasonInfo, sealRateYear: stock.sealRateYear };
         }
-        const detail = await FupanRealtime.fetchStockDetail(code, toCompact(dateStr), (url) => StockAPI.request(url));
+
+        if (!isIntraday(dateStr)) {
+            const payload = volatileCached(compact);
+            if (isVolatileFresh(payload)) {
+                let found = null;
+                ['zt', 'dt', 'zb'].some(k => {
+                    const rows = (payload.pools && payload.pools[k]) || [];
+                    const hit = rows.find(r => String(r.code) === String(code));
+                    if (hit) { found = hit; return true; }
+                    return false;
+                });
+                if (found) {
+                    const detail = {
+                        timePreview: found.timePreview || null,
+                        reasonType: found.reasonType || knownType || '',
+                        reasonInfo: found.reasonInfo || '',
+                        sealRateYear: found.sealRateYear ?? null
+                    };
+                    if (stock) Object.assign(stock, detail);
+                    return detail;
+                }
+            }
+        }
+
+        const detail = await FupanRealtime.fetchStockDetail(code, compact, (url) => StockAPI.request(url));
         if (!detail.reasonType && knownType) detail.reasonType = knownType;
         if (stock) Object.assign(stock, detail);
+        saveVolatileDetail(compact, code, detail);
         return detail;
     }
 
@@ -395,7 +604,7 @@ const FupanData = (function () {
             const cached = cachedDay(dateStr);
             if (cached) {
                 dayCache.set(dateStr, cached);
-                return rt ? enrichIfNeeded(dateStr, cached) : cached;
+                return await enrichVolatileIfNeeded(dateStr, cached, { force });
             }
         }
 
@@ -414,7 +623,7 @@ const FupanData = (function () {
                 }
                 dayCache.set(dateStr, data);
                 persistDay(dateStr, data);
-                return rt ? enrichIfNeeded(dateStr, data) : data;
+                return await enrichVolatileIfNeeded(dateStr, data, { force });
             } finally {
                 inFlight.delete(dateStr);
             }
@@ -634,6 +843,7 @@ const FupanData = (function () {
         getRealtimeInterval,
         setRealtimeInterval,
         collectRealtime,
+        enrichVolatileIfNeeded,
         clearRealtimeThrottle,
         getStockDetail,
         // summary / 日期辅助（回写缓存、实时模式补日期）

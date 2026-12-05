@@ -3345,6 +3345,8 @@ const FupanRenderer = (function () {
         _internals: {
             bigSectorOf,
             stockSector,
+            stockCats,
+            sparkSvg,
             sectorGranularity,
             INDUSTRY_TO_SECTOR,
             SECTOR_FINE,
