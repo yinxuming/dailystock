@@ -1995,7 +1995,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=66';
+        link.href = 'vendor/zt_ui_override.css?v=69';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {

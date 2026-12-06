@@ -127,6 +127,31 @@ assert('卡片标题前三浅红/后三浅绿分层配色',
     ['rgba(239, 68, 68, .24)', 'rgba(248, 113, 113, .18)', 'rgba(252, 165, 165, .13)',
         'rgba(34, 197, 94, .24)', 'rgba(74, 222, 128, .18)', 'rgba(134, 239, 172, .13)']
         .every(function (color) { return CSS.indexOf(color) >= 0; }));
+assert('涨停强度页禁用外部滚动条',
+    CSS.indexOf('html:has(.limtupStrength-wrapper)') >= 0
+    && CSS.indexOf('body:has(.limtupStrength-wrapper) .entance-box') >= 0
+    && CSS.indexOf('height: 100vh !important;') >= 0);
+assert('顶部占位块不被 flex 压缩，避免卡片被裁切',
+    CSS.indexOf('.entance-box > .fix-fill') >= 0 && CSS.indexOf('height: 1.9rem !important;') >= 0);
+assert('列表内层滚动且底部保留 10px 间距',
+    CSS.indexOf('.stcokList-box > .table-wrapper') >= 0
+    && CSS.indexOf('body:has(.limtupStrength-wrapper) .zt-cls-panel') >= 0
+    && CSS.indexOf('overflow-y: auto !important;') >= 0
+    && CSS.indexOf('margin-bottom: .2rem !important;') >= 0);
+assert('涨停分类左右栏共用单个滚动容器',
+    CSS.indexOf('body:has(.limtupStrength-wrapper) .zt-cls-main') >= 0
+    && CSS.indexOf('body:has(.limtupStrength-wrapper) .zt-cls-side') >= 0
+    && CSS.indexOf('overflow: visible !important;') >= 0);
+
+const PARENT_CSS = fs.readFileSync(path.join(__dirname, '..', 'zt.css'), 'utf8');
+const PARENT_HTML = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
+assert('外壳嵌入层 iframe 不再产生基线滚动',
+    PARENT_CSS.indexOf('.zt-focus-frame') >= 0
+    && PARENT_CSS.indexOf('display: block;') >= 0
+    && PARENT_CSS.indexOf('vertical-align: top;') >= 0);
+assert('嵌入式涨停聚焦中间层禁止滚动',
+    PARENT_CSS.indexOf('body.embedded:has(#page-ztfocus.active)') >= 0);
+assert('父应用加载新版 zt.css', PARENT_HTML.indexOf('zt_focus/zt.css?v=3') >= 0);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

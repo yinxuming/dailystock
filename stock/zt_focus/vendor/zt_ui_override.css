@@ -1528,3 +1528,79 @@ button.basic-text-jump-blue,
     background: rgba(134, 239, 172, .13) !important;
     border-bottom-color: rgba(187, 247, 208, .32) !important;
 }
+
+/* 涨停强度页：隐藏页面外滚动，列表只保留内层滚动条，列表底部固定留 10px（.2rem） */
+html:has(.limtupStrength-wrapper),
+body:has(.limtupStrength-wrapper) {
+    height: 100% !important;
+    overflow: hidden !important;
+}
+
+body:has(.limtupStrength-wrapper) .entance-box {
+    display: flex !important;
+    flex-direction: column !important;
+    height: 100vh !important;
+    overflow: hidden !important;
+}
+
+/* 顶部占位块保留原高度，避免 flex 收缩导致日期栏/卡片被裁切 */
+body:has(.limtupStrength-wrapper) .entance-box > .fix-fill {
+    flex: none !important;
+    height: 1.9rem !important;
+}
+
+body:has(.limtupStrength-wrapper) .entance-box > .app-checkbox {
+    flex: none !important;
+}
+
+body:has(.limtupStrength-wrapper) .limtupStrength-wrapper {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+}
+
+body:has(.limtupStrength-wrapper) .limtupStrength-wrapper > .limtupStrength-box {
+    flex: none !important;
+}
+
+body:has(.limtupStrength-wrapper) .stcokList-box {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+}
+
+body:has(.limtupStrength-wrapper) .stcokList-box > .select-wrapper-top,
+body:has(.limtupStrength-wrapper) .stcokList-box > .loading {
+    flex: none !important;
+}
+
+body:has(.limtupStrength-wrapper) .stcokList-box > .table-wrapper {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow-x: auto !important;
+    overflow-y: auto !important;
+    margin-bottom: .2rem !important;
+}
+
+/* 涨停分类：左右两栏共用一个滚动容器，避免左侧分类栏和右侧列表各出一条纵向滚动条 */
+body:has(.limtupStrength-wrapper) .zt-cls-panel {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow-x: auto !important;
+    overflow-y: auto !important;
+    margin-bottom: .2rem !important;
+}
+
+body:has(.limtupStrength-wrapper) .zt-cls-main {
+    min-height: 0 !important;
+    overflow: visible !important;
+}
+
+body:has(.limtupStrength-wrapper) .zt-cls-side {
+    min-height: 0 !important;
+    overflow: visible !important;
+}
