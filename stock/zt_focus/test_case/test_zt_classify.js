@@ -97,12 +97,36 @@ assert('按板数降序（131073→2板 在前）', C.sortRows(ROWS, 'lb', true)
 assert('按首次涨停降序（无效时间恒排末尾）', C.sortRows(ROWS, 'first', true)[0].code === '000001');
 assert('按首次涨停升序（无效时间仍排末尾）', C.sortRows(ROWS, 'first', false)[2].code === '300001');
 assert('按名称中文典序升序（创<贵<平）', C.sortRows(ROWS, 'name', false)[0].name === '创业板A');
+assert('按最终涨停时间升序（无效时间仍排末尾）',
+    C.sortRows(ROWS, 'last', false)[0].code === '000001' && C.sortRows(ROWS, 'last', false)[2].code === '300001');
+assert('按最终涨停时间降序（无效时间仍排末尾）', C.sortRows(ROWS, 'last', true)[0].code === '600519');
 
 // ---------- 诊断注入 + URL 换日 ----------
 C.inject(PAYLOAD, ['600519', '000001'], '20261204');
 assert('注入后 groups/ztCodes/date 可读',
     C.groups().length === 2 && C.ztCodes().join(',') === '600519,000001' && C.date() === '20261204');
 assert('独立打开时面板未激活（无 DOM）', C.isActive() === false);
+
+// ---------- 默认全量 + 缓存版本 + 强制重建 + 卡片配色 ----------
+const CSS = fs.readFileSync(path.join(__dirname, '..', 'vendor', 'zt_ui_override.css'), 'utf8');
+assert('分类默认状态=全部+最终涨停时间升序',
+    CODE.indexOf("theme: '__all__', sortKey: 'last', sortDesc: false") >= 0);
+assert('每次激活都重置默认筛选与排序',
+    CODE.indexOf("state.theme = '__all__';") >= 0
+    && CODE.indexOf("state.sortKey = 'last';") >= 0
+    && CODE.indexOf('state.sortDesc = false;') >= 0);
+assert('涨停池缓存带 v2 版本号且仅全量落地才写缓存',
+    CODE.indexOf('{ v: 2, rows: ztPoolRows, complete: true }') >= 0
+    && CODE.indexOf('if (!ztDate || poolPagesPending > 0) return;') >= 0);
+assert('分页 pending 仅由 limit=200 响应递减',
+    CODE.indexOf('/[?&]limit=200/.test(url) && poolPagesPending > 0') >= 0);
+assert('数据到齐后强制重建完整列表',
+    CODE.indexOf('forceRender: function () { state.sig = \'\'; render(); }') >= 0
+    && CODE.indexOf('}, 1500);') >= 0);
+assert('卡片标题前三浅红/后三浅绿分层配色',
+    ['rgba(239, 68, 68, .24)', 'rgba(248, 113, 113, .18)', 'rgba(252, 165, 165, .13)',
+        'rgba(34, 197, 94, .24)', 'rgba(74, 222, 128, .18)', 'rgba(134, 239, 172, .13)']
+        .every(function (color) { return CSS.indexOf(color) >= 0; }));
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

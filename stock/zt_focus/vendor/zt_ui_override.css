@@ -228,6 +228,11 @@ html[theme-mode="black"] body {
     min-width: calc(100% - 2.05rem) !important;
 }
 
+/* 分时预览使用自建常驻条；隐藏原站 slide，避免表头/数据列被 swiper 位移拆散 */
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-fenshi {
+    display: none !important;
+}
+
 /* 左滑涨幅进度列整体移除：表头列 + 行内红色进度/价格块都不显示 */
 .stcokList-box .swiper-fenshi .fenshi-zf,
 .stcokList-box .swiper-fenshi .charts .chart-rate,
@@ -339,7 +344,8 @@ html[theme-mode="black"] body {
     top: 0;
     bottom: 0;
     left: 0;
-    width: var(--zt-mini-w);
+    /* 比预留列窄 10px：容器不动，空白只出现在预览与涨幅之间 */
+    width: calc(var(--zt-mini-w) - .2rem);
     z-index: 3;
     display: flex;
     flex-direction: column;
@@ -372,9 +378,9 @@ html[theme-mode="black"] body {
     display: block;
 }
 
-/* 右滑完整版分时打开（vendor slide 0 激活）时隐藏常驻条 */
+/* 原站分时 slide 已隐藏，常驻条始终显示，避免误判为右滑预览 */
 body.zt-fenshi-open .zt-mini-strip {
-    opacity: 0;
+    opacity: 1 !important;
 }
 
 @media (max-width: 768px) {
@@ -1002,11 +1008,11 @@ body.zt-fenshi-open .zt-mini-strip {
     min-height: .96rem;
     border-bottom: 1px solid #eee;
 }
-
+/* 涨停分类各列宽度 */
 .zt-cls-head-wide {
-    /* 顺序：股票 → 分时预览(固定列宽，右侧留白) → 涨幅 → 涨停原因 → 其余原站宽度；列间不留独立间隙 */
-    grid-template-columns: 2.05rem 6rem 1.5rem 4.5rem 2.5rem 2.5rem 1.68rem .9rem 1.2rem 1.4rem 1.4rem 1.1rem 1.6rem 1.6rem;
-    min-width: 30.6rem;
+    /* 剩余宽度全部给涨停原因；封单量/封单额固定加宽，时间列不再抢占弹性空间 */
+    grid-template-columns: 2.05rem 2rem 1.5rem minmax(3rem, 2fr) 1.5rem 1.5rem 1.2rem .8rem 1.1rem 1.6rem 1.6rem 1.2rem 1.2rem 1.2rem;
+    min-width: 20rem;
     width: 100%;
 }
 
@@ -1061,11 +1067,17 @@ body.zt-fenshi-open .zt-mini-strip {
     color: #888;
     background: #fff;
     border-bottom: 1px solid #f0f0f0;
+    font-size: .22rem;
+    line-height: .3rem;
 }
 
+/* 列头完整显示：允许两行换行，不用省略号 */
 .zt-cls-head-row > div {
     cursor: pointer;
-    white-space: nowrap;
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    word-break: break-all;
 }
 
 .zt-cls-row {
@@ -1109,9 +1121,9 @@ body.zt-fenshi-open .zt-mini-strip {
     color: #090;
 }
 
-/* 分时预览：折线保持原站固定宽度，右侧留白放在单元格内边距里 */
+/* 分时预览：折线保持原站固定宽度，右侧仅保留约 10px 空白 */
 .zt-cls-c0 {
-    padding: .03rem 4.3rem .03rem .04rem;
+    padding: .03rem .2rem .03rem .04rem;
 }
 
 .zt-cls-c0 svg {
@@ -1484,4 +1496,35 @@ button.basic-text-jump-blue,
 .zt-cls-panel,
 .zt-cls-side {
     border-color: var(--zt-line-strong) !important;
+}
+
+/* 六张卡片标题：前三张涨停用不同浅红，后三张跌停用不同浅绿 */
+.chartsBox-swiper-block .cell-wrapper:nth-child(1) .cell-header:not(.header-fall) {
+    background: rgba(239, 68, 68, .24) !important;
+    border-bottom-color: rgba(248, 113, 113, .45) !important;
+}
+
+.chartsBox-swiper-block .cell-wrapper:nth-child(2) .cell-header:not(.header-fall) {
+    background: rgba(248, 113, 113, .18) !important;
+    border-bottom-color: rgba(252, 165, 165, .38) !important;
+}
+
+.chartsBox-swiper-block .cell-wrapper:nth-child(3) .cell-header:not(.header-fall) {
+    background: rgba(252, 165, 165, .13) !important;
+    border-bottom-color: rgba(254, 202, 202, .32) !important;
+}
+
+.chartsBox-swiper-block .cell-wrapper:nth-child(1) .header-fall {
+    background: rgba(34, 197, 94, .24) !important;
+    border-bottom-color: rgba(74, 222, 128, .45) !important;
+}
+
+.chartsBox-swiper-block .cell-wrapper:nth-child(2) .header-fall {
+    background: rgba(74, 222, 128, .18) !important;
+    border-bottom-color: rgba(134, 239, 172, .38) !important;
+}
+
+.chartsBox-swiper-block .cell-wrapper:nth-child(3) .header-fall {
+    background: rgba(134, 239, 172, .13) !important;
+    border-bottom-color: rgba(187, 247, 208, .32) !important;
 }
