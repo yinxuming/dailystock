@@ -1158,7 +1158,7 @@ const StockAPI = (function () {
         }
 
         const url = THS_ZTPOOL_BASE +
-            '?page=1&limit=300' +
+            '?page=1&limit=200' +   // 同花顺 limit_up_pool 上限 200
             '&order=turnaround&sort=desc' +
             '&date=' + dateStr +
             '&_=' + Date.now();

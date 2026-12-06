@@ -165,24 +165,29 @@
                     scheduleZtClassifyRender();
                 }
             }
-            // TODO67：涨停池分页——原站默认每页15条，第1页到货后主动拉完剩余页，
-            // 保证「全部」与题材过滤拥有完整股票集合（仅每个交易日拉一次）。
-            if (isZtPool && d && d.data && d.data.page && !/[?&]page=[2-9]/.test(url)
+            // TODO67：涨停池分页——接口 limit 最大 200；原站默认 15 条/页，
+            // 检测到多页时用 limit=200 重新拉取全部数据（通常一次即可拿全），仅每交易日一次。
+            if (isZtPool && d && d.data && d.data.page && !/[?&]limit=200/.test(url)
                     && poolPagesKey !== ztDate && typeof nativeFetch === 'function') {
                 var pg = d.data.page;
-                var totalPages = Number(pg.count) || 1;
-                if (totalPages > 1) {
+                var oldPages = Number(pg.count) || 1;
+                var lm = /[?&]limit=(\d+)/.exec(url);
+                var oldLimit = Number(pg.limit || (lm && lm[1])) || 15;
+                if (oldPages > 1 || oldLimit < 200) {
+                    var newPages = Math.max(1, Math.ceil((oldPages * oldLimit) / 200));
                     poolPagesKey = ztDate;
-                    poolPagesPending = totalPages - 1;
-                    for (var pi = 2; pi <= totalPages; pi++) {
+                    poolPagesPending = newPages;
+                    for (var pi = 1; pi <= newPages; pi++) {
                         (function (page) {
-                            var pu = /[?&]page=\d+/.test(url)
-                                ? url.replace(/([?&])page=\d+/, '$1page=' + page)
-                                : url + (url.indexOf('?') >= 0 ? '&page=' + page : '?page=' + page);
+                            var pu = url;
+                            if (/[?&]page=\d+/.test(pu)) pu = pu.replace(/([?&])page=\d+/, '$1page=' + page);
+                            else pu += (pu.indexOf('?') >= 0 ? '&page=' + page : '?page=' + page);
+                            if (/[?&]limit=\d+/.test(pu)) pu = pu.replace(/([?&])limit=\d+/, '$1limit=200');
+                            else pu += '&limit=200';
                             nativeFetch.call(window, proxify(pu))
                                 .then(function (r) { return r.json(); })
                                 .then(function (js) {
-                                    // 复用同一捕获逻辑回填 rowData/ztCodes（page≥2 不会再次触发分页）
+                                    // 复用同一捕获逻辑回填 rowData/ztCodes（含 limit=200 不再递归）
                                     capturePoolResponse({ __ztUrl: pu, responseText: JSON.stringify(js) });
                                     ZtClassify.savePoolCache();
                                 })
@@ -239,6 +244,10 @@
                     p: row.time_preview,
                     c: typeof row.change_rate === 'number' ? row.change_rate : 0
                 };
+                // 分类面板固定使用涨停池折线，避免同代码股票被炸板/连板池数据覆盖
+                if (isZtPool) {
+                    ztPoolPreview[code] = poolPreview[code];
+                }
                 changed = true;
             }
             if (changed) {
@@ -246,7 +255,11 @@
                 syncMiniStrips();
             }
             if (captured) scheduleFilterApply();
-            if (isZtPool) ZtClassify.savePoolCache();   // 每分页到货即写入全量快照
+            // 分页计数到 0 才允许写缓存；当前响应若触发了补拉，pending 已大于 0，先不落盘
+            if (isZtPool) {
+                if (poolPagesPending > 0) poolPagesPending--;
+                ZtClassify.savePoolCache();
+            }
             if (ztChanged) scheduleZtClassifyRender();
         } catch (e) { /* 非池接口或非 JSON 响应，忽略 */ }
     }
@@ -292,6 +305,18 @@
         return strip;
     }
 
+    /** 分时预览延迟重绘：行高/容器宽度未就绪时下一帧补偿，避免刷新后停留不绘制 */
+    var miniSyncTimer = 0;
+    function scheduleMiniSync(delay) {
+        if (miniSyncTimer) return;
+        miniSyncTimer = setTimeout(function () {
+            miniSyncTimer = 0;
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncMiniStrips);
+            else syncMiniStrips();
+            refreshSwiperLayout();
+        }, delay || 0);
+    }
+
     /** 同步常驻条内容：header 标题条 + body 逐行 sparkline（行数/代码/行高变化时重建） */
     function syncMiniStrips() {
         try {
@@ -305,6 +330,7 @@
             // 表体条：与 tab-left 行一一对应
             var bodyRights = document.querySelectorAll(
                 '.stcokList-box .table-wrapper .tab-item .tab-right');
+            var needLayoutSync = false;
             Array.prototype.forEach.call(bodyRights, function (tabRight) {
                 var strip = ensureStrip(tabRight, false);
                 var tabLeft = tabRight.parentElement && tabRight.parentElement.querySelector('.tab-left');
@@ -312,6 +338,7 @@
                 var sig = [];
                 for (var i = 0; i < rows.length; i++) {
                     var codeEl = rows[i].querySelector('.tab-left-code');
+                    if (!(rows[i].offsetHeight > 0)) needLayoutSync = true;
                     sig.push(normCode(codeEl && codeEl.textContent) + 'x' + rows[i].offsetHeight);
                 }
                 var s = sig.join('|') + '#' + poolDataVersion; // 行变化或数据版本变化都重建
@@ -327,6 +354,8 @@
                 }
                 strip.innerHTML = html;
             });
+            // 行刚插入尚未完成布局时，下一帧补一次；否则 SVG 高度为 0，只有滚动触发 observer 才会出现
+            if (needLayoutSync) scheduleMiniSync(80);
         } catch (e) {
             console.warn('涨停聚焦mini分时条同步失败:', e.message);
         }
@@ -398,6 +427,8 @@
     var poolPagesKey = '';
     /** 当前交易日涨停池全量行（分页汇总 + 本地缓存源） */
     var ztPoolRows = Object.create(null);
+    /** 涨停池专属预览数据；其他池响应不允许覆盖，防止分类面板字段/折线被污染 */
+    var ztPoolPreview = Object.create(null);
     var poolPagesPending = 0;
 
     /** 同花顺 rank 接口基址（TODO67：涨停题材分类 + 涨停简图） */
@@ -1141,7 +1172,10 @@
             var html = '';
             for (var i = 0; i < list.length; i++) {
                 var r = list[i];
-                html += '<div class="zt-warn-item' + (i >= state.rows ? ' zt-warn-col-sep' : '') + '">'
+                var typeCls = r.type === 'FIRST_LIMIT' ? ' zt-warn-first'
+                    : r.type === 'LIMIT_BACK' ? ' zt-warn-back'
+                        : r.type === 'LIMIT_FAILED' ? ' zt-warn-fail' : '';
+                html += '<div class="zt-warn-item' + typeCls + (i >= state.rows ? ' zt-warn-col-sep' : '') + '">'
                     + hms(r.time) + '【' + typeText(r.type) + '】' + esc(r.name) + '</div>';
             }
             if (!list.length) html = '<div class="zt-warn-empty">暂无打板预警</div>';
@@ -1166,6 +1200,10 @@
             if (!box) {
                 box = document.createElement('div');
                 box.className = 'zt-warning-box';
+                // 原站打板预警卡点击跳转「打板预警」页；自建容器需保留同等行为
+                box.addEventListener('click', function () {
+                    window.open('https://data.10jqka.com.cn/datacenterph/limitup/battledoreWarn.html', '_blank');
+                });
                 wrap.appendChild(box);
             }
             if (lastCell && box.previousElementSibling !== lastCell) {
@@ -1209,12 +1247,26 @@
     var ZtClassify = (function () {
         // 自建 tab 栏标签（与原站 tabList 顺序一致，涨停分类置首）；原站栏整体隐藏，不改动其 scoped DOM
         var TAB_LABELS = ['涨停分类', '涨停池', '冲刺涨停', '连板池', '炸板池', '跌停池'];
+        // 原站池类型值：直接调用 TabPanel.handleTabClick(value)，避免隐藏 DOM 后模拟点击失效
+        var TAB_VALUES = ['', 'limit_up_pool', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];
         var MEM_TAB_KEY = 'zt_focus_strength_tab';   // 记住涨停强度选中的 tab
         var CACHE_TTL = 10 * 60 * 1000;              // 当日缓存有效期 10 分钟
         var state = { tab: null, bar: null, panel: null, header: null, table: null,
             active: false, theme: '__all__', sortKey: '', sortDesc: false, sig: '' };
-        var tabRestored = false;
         var poolCacheTriedKey = '';                  // 已尝试恢复缓存的日期
+
+        /** 从 localStorage 键中发现最近缓存的交易日（刷新后 ztDate 尚未由 XHR 到达时用） */
+        function findCachedDate(prefix) {
+            try {
+                var dates = [];
+                for (var i = 0; i < window.localStorage.length; i++) {
+                    var k = window.localStorage.key(i);
+                    if (k && k.indexOf(prefix) === 0) dates.push(k.slice(prefix.length));
+                }
+                dates.sort();
+                return dates.length ? dates[dates.length - 1] : '';
+            } catch (e) { return ''; }
+        }
 
         /**
          * 读取按日期缓存：已收盘的历史日长期复用；当日仅 TTL 内有效
@@ -1239,16 +1291,25 @@
             lsSet(prefix + date, JSON.stringify(o));
         }
 
-        /** 从本机缓存恢复涨停池全量行（避免重复请求分页；当日缓存 TTL 内有效） */
+        /** 从本机缓存恢复涨停池全量行（只恢复已确认全部分页的快照；当日缓存 TTL 内有效） */
         function tryRestorePoolCache() {
-            var date = ztDate || bjToday();
+            var date = ztDate || findCachedDate('zt_cls_pool_') || bjToday();
+            if (!ztDate && date && date <= bjToday()) ztDate = date;  // 让分类请求也命中同一交易日
             if (poolCacheTriedKey === date) return false;
             poolCacheTriedKey = date;
             var c = cacheRead('zt_cls_pool_', date);
-            if (!c || !c.rows) return false;
+            // complete 标记可防止历史版本只缓存到第 1 页就被复用
+            if (!c || !c.rows || c.complete !== true) return false;
             for (var code in c.rows) {
                 rowData[code] = c.rows[code];
                 ztPoolRows[code] = c.rows[code];
+                var pv = c.rows[code].time_preview;
+                if (Array.isArray(pv) && pv.length >= 2) {
+                    ztPoolPreview[code] = {
+                        p: pv,
+                        c: typeof c.rows[code].change_rate === 'number' ? c.rows[code].change_rate : 0
+                    };
+                }
                 if (ztCodes.indexOf(code) < 0) ztCodes.push(code);
             }
             ztVersion++;
@@ -1256,10 +1317,10 @@
             return true;
         }
 
-        /** 保存当前交易日涨停池全量行（全部分页到货后调用） */
+        /** 保存当前交易日涨停池全量行（仅在分页全部到货后调用，避免半量快照） */
         function savePoolCache() {
-            if (!ztDate) return;
-            cacheWrite('zt_cls_pool_', ztDate, { rows: ztPoolRows });
+            if (!ztDate || poolPagesPending > 0) return;
+            cacheWrite('zt_cls_pool_', ztDate, { rows: ztPoolRows, complete: true });
         }
 
         function esc(s) {
@@ -1274,12 +1335,23 @@
             return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
         }
 
-        /** 排序字段取值：change/lb 数值；first/last 时间无效返回 null（恒排末尾） */
+        /** 字符串排序列（原因/形态） */
+        var TEXT_SORT_KEYS = { reason: 'reason_type', type: 'limit_up_type' };
+
+        /** 排序字段取值：change/lb 数值；first/last 时间无效返回 null（恒排末尾）；其余字段数值 */
         function sortVal(row, key) {
-            if (!row) return key === 'first' || key === 'last' ? null : (key === 'change' ? -9999 : 0);
+            if (!row) return key === 'first' || key === 'last' ? null : -9999;
             if (key === 'change') { var n = Number(row.change_rate); return isFinite(n) ? n : -9999; }
+            if (key === 'preview') {
+                var pv = row.time_preview;
+                var last = (pv && pv.length) ? Number(pv[pv.length - 1]) : NaN;
+                return isFinite(last) ? last : -9999;
+            }
             if (key === 'lb') return decodeLb(row) || 0;
-            return timeVal(row, key);
+            if (key === 'first' || key === 'last') return timeVal(row, key);
+            var f = TEXT_SORT_KEYS[key] || key;
+            var v = Number(row[f]);
+            return isFinite(v) ? v : -9999;
         }
 
         /** 秒级时间戳取值：无效返回 null */
@@ -1299,8 +1371,9 @@
         function sortRows(rows, key, desc) {
             var dir = desc ? -1 : 1;
             return (rows || []).slice().sort(function (a, b) {
-                if (key === 'name') {
-                    return String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'zh-CN') * dir;
+                if (key === 'name' || TEXT_SORT_KEYS[key]) {
+                    var f = TEXT_SORT_KEYS[key] || 'name';
+                    return String((a && a[f]) || '').localeCompare(String((b && b[f]) || ''), 'zh-CN') * dir;
                 }
                 if (key === 'first' || key === 'last') {
                     var av = timeVal(a, key), bv = timeVal(b, key);
@@ -1371,7 +1444,8 @@
             var codes = pickCodes(boardGroups && boardGroups.groups, ztCodes, state.theme);
             var rows = [];
             for (var i = 0; i < codes.length; i++) {
-                var r = rowData[codes[i]];
+                // 分类面板固定使用涨停池行；其他池响应可能覆盖 rowData，不能直接用
+                var r = ztPoolRows[codes[i]] || rowData[codes[i]];
                 if (r) rows.push(r);
             }
             if (state.sortKey) rows = sortRows(rows, state.sortKey, state.sortDesc);
@@ -1381,23 +1455,23 @@
                 + esc(summaryImageUrl(ztDate || bjToday())) + '">涨停简图↗</a></div>';
             html += '<div class="zt-cls-head-row zt-cls-head-wide">'
                 + '<div class="zt-cls-c1" data-sort="name">股票' + sortIcon('name') + '</div>'
-                + '<div class="zt-cls-c0">分时预览</div>'
+                + '<div class="zt-cls-c0" data-sort="preview">分时预览' + sortIcon('preview') + '</div>'
                 + '<div class="zt-cls-c2" data-sort="change">涨幅' + sortIcon('change') + '</div>'
-                + '<div class="zt-cls-c3">涨停原因</div>'
+                + '<div class="zt-cls-c3" data-sort="reason">涨停原因' + sortIcon('reason') + '</div>'
                 + '<div class="zt-cls-c4" data-sort="first">首次涨停时间' + sortIcon('first') + '</div>'
                 + '<div class="zt-cls-c5" data-sort="last">最后涨停时间' + sortIcon('last') + '</div>'
-                + '<div class="zt-cls-c6">涨停形态</div>'
-                + '<div class="zt-cls-c7">开板次数</div>'
-                + '<div class="zt-cls-c8">几天几板</div>'
-                + '<div class="zt-cls-c9">封单量</div>'
-                + '<div class="zt-cls-c10">封单额</div>'
-                + '<div class="zt-cls-c11">换手率</div>'
-                + '<div class="zt-cls-c12">流通市值</div>'
-                + '<div class="zt-cls-c13">近一年涨停封板率</div></div>';
+                + '<div class="zt-cls-c6" data-sort="type">涨停形态' + sortIcon('type') + '</div>'
+                + '<div class="zt-cls-c7" data-sort="open_num">开板次数' + sortIcon('open_num') + '</div>'
+                + '<div class="zt-cls-c8" data-sort="high_days">几天几板' + sortIcon('high_days') + '</div>'
+                + '<div class="zt-cls-c9" data-sort="order_volume">封单量' + sortIcon('order_volume') + '</div>'
+                + '<div class="zt-cls-c10" data-sort="order_amount">封单额' + sortIcon('order_amount') + '</div>'
+                + '<div class="zt-cls-c11" data-sort="turnover_rate">换手率' + sortIcon('turnover_rate') + '</div>'
+                + '<div class="zt-cls-c12" data-sort="currency_value">流通市值' + sortIcon('currency_value') + '</div>'
+                + '<div class="zt-cls-c13" data-sort="limit_up_suc_rate">近一年涨停封板率' + sortIcon('limit_up_suc_rate') + '</div></div>';
             for (i = 0; i < rows.length; i++) {
                 var r = rows[i];
                 var ch = Number(r.change_rate) || 0;
-                var pv = poolPreview[normCode(r.code)];
+                var pv = ztPoolPreview[normCode(r.code)] || poolPreview[normCode(r.code)];
                 html += '<div class="zt-cls-row zt-cls-head-wide">'
                     + '<div class="zt-cls-c1"><span class="zt-cls-name">' + esc(r.name) + '</span>'
                     + '<span class="zt-cls-code">' + esc(normCode(r.code)) + '</span></div>'
@@ -1431,6 +1505,29 @@
         }
 
         /**
+         * 切换原站池：优先调用 TabPanel Vue 方法，选中态与表格由 Vue 同步；
+         * 模拟点击在原站栏隐藏后可能只改 class 不换表，是选中/数据不一致的根因。
+         */
+        function switchOriginalTab(idx) {
+            if (idx <= 0 || !TAB_VALUES[idx]) return;
+            var wrapper = document.querySelector('.stcokList-box .select-wrapper-top .tab-panel-wrapper');
+            var vm = wrapper && wrapper.closest('[data-v-33461d16]');
+            vm = vm && vm.__vue__;
+            if (vm && typeof vm.handleTabClick === 'function') {
+                vm.handleTabClick(TAB_VALUES[idx]);
+                markTab(idx);
+                return;
+            }
+            // 兜底：找不到 TabPanel 组件时退回父组件方法，保证数据切换不中断
+            var box = document.querySelector('.stcokList-box');
+            vm = box && box.__vue__;
+            if (vm && typeof vm.handleTabClick === 'function') {
+                vm.handleTabClick(TAB_VALUES[idx]);
+                markTab(idx);
+            }
+        }
+
+        /**
          * 幂等注入自建 tab 栏（独立 DOM，不碰原站 Vue scoped 节点——注入 .tab-item 因缺 data-v-*
          * 不会命中原站样式，导致挤压错乱）。原站 tab 栏整体隐藏，点击其他标签时转发给原站 tab 项。
          */
@@ -1442,6 +1539,12 @@
             if (!bar) {
                 bar = document.createElement('div');
                 bar.className = 'zt-cls-tabs';
+                // 路由切走会销毁自建 tab/面板；新栏按实例重新恢复记忆，旧节点引用与签名必须清空
+                bar.__ztRestored = false;
+                state.panel = null;
+                state.header = null;
+                state.table = null;
+                state.sig = '';
                 var html = '';
                 for (var i = 0; i < TAB_LABELS.length; i++) {
                     html += '<div class="zt-cls-tab" data-i="' + i + '">' + TAB_LABELS[i] + '</div>';
@@ -1452,21 +1555,11 @@
                     while (t && t !== bar && !(t.getAttribute && t.getAttribute('data-i'))) t = t.parentElement;
                     if (!t || t === bar) return;
                     var idx = Number(t.getAttribute('data-i')) || 0;
+                    bar.__ztUserInteracted = true;   // 用户已手动选择，延迟恢复不再覆盖
                     lsSet(MEM_TAB_KEY, TAB_LABELS[idx]);   // 记住涨停强度选中 tab
                     if (idx === 0) { activate(); return; }
                     deactivate();
-                    // 转发到原站同名 tab（Vue 自身处理切换），并同步自建栏高亮
-                    var ob = document.querySelector('.stcokList-box .select-wrapper-top .tab-panel-wrapper');
-                    if (ob) {
-                        var items = ob.querySelectorAll('.tab-item');
-                        for (var j = 0; j < items.length; j++) {
-                            if (String(items[j].textContent || '').trim() === TAB_LABELS[idx]) {
-                                if (typeof items[j].click === 'function') items[j].click();
-                                break;
-                            }
-                        }
-                    }
-                    markTab(idx);
+                    switchOriginalTab(idx);
                 });
                 top.insertBefore(bar, origBar || top.firstChild);
             }
@@ -1482,24 +1575,20 @@
                     bar.children[k2].classList.toggle('on', TAB_LABELS[k2] === selText);
                 }
             }
-            // 刷新后恢复上次选中的 tab（等原站 tab 项渲染完成后执行一次）
-            if (!tabRestored && origBar && origBar.querySelectorAll('.tab-item').length) {
-                tabRestored = true;
+            // 每次新建自建 tab 栏都恢复上次选中的 tab（路由切走再回来也会重建）
+            if (!bar.__ztRestored && origBar && origBar.querySelectorAll('.tab-item').length) {
+                bar.__ztRestored = true;
                 var saved = lsGet(MEM_TAB_KEY) || '';
                 if (saved) {
                     var savedIdx = TAB_LABELS.indexOf(saved);
                     if (savedIdx < 0) savedIdx = 1;
                     setTimeout(function () {
+                        if (!document.contains(bar) || bar.__ztUserInteracted) return;
                         if (savedIdx === 0) { activate(); return; }
-                        var ob = document.querySelector('.stcokList-box .select-wrapper-top .tab-panel-wrapper');
-                        var items = ob ? ob.querySelectorAll('.tab-item') : [];
-                        for (var j = 0; j < items.length; j++) {
-                            if (String(items[j].textContent || '').trim() === TAB_LABELS[savedIdx]) {
-                                if (typeof items[j].click === 'function') items[j].click();
-                                break;
-                            }
-                        }
+                        deactivate();
                         markTab(savedIdx);
+                        // Vue 方法直接触发换池请求，选中态与表格由同一状态驱动
+                        switchOriginalTab(savedIdx);
                     }, 120);
                 }
             }
@@ -1542,9 +1631,14 @@
         function activate() {
             if (!ensureTab()) return;
             tryRestorePoolCache();   // 先复用已定型日的池缓存（当日 TTL 内也可复用）
-            // 必须先读：隐藏后虽仍在 DOM，但原站可能随 tab 切换重建表体
-            var domCodes = readDomCodes();
-            if (domCodes.length) { ztCodes = domCodes; ztVersion++; }
+            // 分类数据源只允许来自涨停池接口/缓存；读取当前 DOM 会把连板池/炸板池代码误当涨停池行
+            if (!ztCodes.length) {
+                var boxVm = document.querySelector('.stcokList-box');
+                boxVm = boxVm && boxVm.__vue__;
+                if (boxVm && boxVm.nowType !== 'limit_up_pool') switchOriginalTab(1);
+                // 涨停池响应到货后 ztChanged 会触发重渲染；这里再补一次，避免首次切换偶发未更新
+                setTimeout(function () { if (state.active) scheduleZtClassifyRender(); }, 1200);
+            }
             state.active = true;
             markTab(0);
             var panel = ensurePanel();
@@ -1600,12 +1694,16 @@
         /** 签名变化才重建面板 DOM（避免 MutationObserver 反复写 DOM） */
         function render() {
             if (!state.panel || !state.active) return;
-            // 「全部」始终跟随原站当前行序：原站分页/滚动加载后同步刷新，避免两边数据不一致
+            // 「全部」只在原站当前就是涨停池时同步 DOM 行序；其他池 DOM 不能污染分类数据源
             if (state.theme === '__all__' && !state.sortKey) {
-                var domCodes = readDomCodes();
-                if (domCodes.length && domCodes.join(',') !== ztCodes.join(',')) {
-                    ztCodes = domCodes;
-                    ztVersion++;
+                var vmNow = document.querySelector('.stcokList-box');
+                vmNow = vmNow && vmNow.__vue__;
+                if (vmNow && vmNow.nowType === 'limit_up_pool') {
+                    var domCodes = readDomCodes();
+                    if (domCodes.length && domCodes.join(',') !== ztCodes.join(',')) {
+                        ztCodes = domCodes;
+                        ztVersion++;
+                    }
                 }
             }
             var sig = ztVersion + '|' + boardVersion + '|' + state.theme
@@ -1618,7 +1716,8 @@
 
         /** 主动拉取题材分类（每交易日一次；nativeFetch 不存在时静默跳过） */
         function fetchBoardGroup(force) {
-            var date = ztDate || bjToday();
+            var date = ztDate || findCachedDate('zt_cls_board_') || bjToday();
+            if (!ztDate && date && date <= bjToday()) ztDate = date;
             if (!force && boardFetchedDate === date) return;
             // 先读本机缓存：历史已收盘日长期复用；当日 TTL 内复用，避免重复请求
             var cached = force ? null : cacheRead('zt_cls_board_', date);
@@ -1658,12 +1757,16 @@
             fetchBoardGroup(false);   // 交易日/缓存变化后再试（内部按日期去重）
             var panel = ensurePanel();
             if (panel) {
-                state.panel = panel;
+                // 路由切回后是新节点，必须重置签名，否则 render() 会误判为已渲染而留下空面板
+                if (state.panel !== panel) { state.panel = panel; state.sig = ''; }
                 panel.style.display = 'flex';
             }
             hideOriginal(true);
             render();
         }
+
+        // 页面初始化即预热缓存：刷新 URL 后分类面板立即可用，不必等池接口 XHR 到达
+        setTimeout(function () { tryRestorePoolCache(); }, 0);
 
         return {
             sync: sync, activate: activate, deactivate: deactivate, fetchBoardGroup: fetchBoardGroup,
@@ -1885,7 +1988,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=44';
+        link.href = 'vendor/zt_ui_override.css?v=57';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {

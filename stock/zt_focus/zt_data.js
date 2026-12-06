@@ -6,7 +6,7 @@
 const ZTData = (function () {
 
     const BASE = 'https://data.10jqka.com.cn/dataapi/limit_up';
-    const PAGE_LIMIT = 600;
+    const PAGE_LIMIT = 200;   // 同花顺 limit_up_pool 系列接口 limit 上限 200（一次取全优先）
     const boardCache = new Map();
 
     /** 日期归一化为 YYYYMMDD */

@@ -6,12 +6,12 @@ body.black,
 body.black-new,
 body[theme-mode="black"],
 html[theme-mode="black"] body {
-    background: #fff !important;
-    color: #323232 !important;
+    background: #0f172a !important;
+    color: #e2e8f0 !important;
 }
 
 #app {
-    background: #fff !important;
+    background: #0f172a !important;
 }
 
 /* 6个组件平铺：消除 Swiper 分页、内联宽度与位移 */
@@ -160,6 +160,7 @@ html[theme-mode="black"] body {
 
 /* ===== TODO62 打板预警自建容器：直接消费 change 接口数据 ===== */
 .zt-warning-box {
+    cursor: pointer;
     flex: 1 1 auto !important;
     min-width: 2rem !important;
     height: 1.9rem !important;
@@ -201,6 +202,16 @@ html[theme-mode="black"] body {
     font-size: .22rem !important;
     line-height: .28rem !important;
     text-align: left !important;
+}
+
+/* 打板预警类型配色：首次涨停紫 / 回封红 / 炸板绿 */
+.zt-warning-box .zt-warn-item.zt-warn-first { color: #a78bfa !important; }
+.zt-warning-box .zt-warn-item.zt-warn-back { color: #f87171 !important; }
+.zt-warning-box .zt-warn-item.zt-warn-fail { color: #4ade80 !important; }
+
+/* 连板天梯外框保留圆角，避免外框方角与子项圆角并存 */
+.board-ladder .ladder-wrapper[data-zt-h] {
+    border-radius: .24rem !important;
 }
 
 /* 列表左右区域铺满内容区：右侧宽度 = 容器宽 - 固定首列 */
@@ -316,6 +327,11 @@ html[theme-mode="black"] body {
 .stcokList-box .table-wrapper .tab-item .tab-right .swiper-container {
     width: calc(100% - var(--zt-mini-w)) !important;
     margin-left: var(--zt-mini-w) !important;
+}
+
+/* 原站常驻分时列：去掉预览区横向白线；预览宽度保持原站固定列样式，空白保留 */
+.stcokList-box .table-wrapper .tab-item .tab-right .swiper-wrapper .swiper-fenshi .charts {
+    border-top: 0 !important;
 }
 
 .zt-mini-strip {
@@ -571,31 +587,22 @@ body.zt-fenshi-open .zt-mini-strip {
     background: transparent !important;
 }
 
-/* 2板保持原站浅灰整行背景（适配器对 n>=2 都写 data-zt-h，故 2板为 data-zt-h="2"） */
-.board-ladder .ladder-wrapper[data-zt-h="2"] {
-    background: rgba(246, 246, 246, .6) !important;
-}
-
-.board-ladder .ladder-wrapper[data-zt-h="3"] {
-    background: #e6f4ea !important;
-}
-
-.board-ladder .ladder-wrapper[data-zt-h="4"] {
-    background: #e0edf9 !important;
-}
-
-.board-ladder .ladder-wrapper[data-zt-h="5"] {
-    background: #efe9f7 !important;
-}
-
+/* 连板天梯暗色：同一板数整组同色，不同板数交替（2板=A / 3板=B / 4板=A …） */
+.board-ladder .ladder-wrapper[data-zt-h="2"],
+.board-ladder .ladder-wrapper[data-zt-h="4"],
 .board-ladder .ladder-wrapper[data-zt-h="6"],
-.board-ladder .ladder-wrapper[data-zt-h="7"],
 .board-ladder .ladder-wrapper[data-zt-h="8"],
-.board-ladder .ladder-wrapper[data-zt-h="9"],
 .board-ladder .ladder-wrapper[data-zt-h="10"],
-.board-ladder .ladder-wrapper[data-zt-h="11"],
 .board-ladder .ladder-wrapper[data-zt-h="12"] {
-    background: #f7ecef !important;
+    background: #0f172a !important;
+}
+
+.board-ladder .ladder-wrapper[data-zt-h="3"],
+.board-ladder .ladder-wrapper[data-zt-h="5"],
+.board-ladder .ladder-wrapper[data-zt-h="7"],
+.board-ladder .ladder-wrapper[data-zt-h="9"],
+.board-ladder .ladder-wrapper[data-zt-h="11"] {
+    background: #16213a !important;
 }
 
 /* ===== TODO55 最强风口：详细/汇总子 tab + 汇总列表 =====
@@ -997,15 +1004,14 @@ body.zt-fenshi-open .zt-mini-strip {
 }
 
 .zt-cls-head-wide {
-    /* 顺序：股票(2.05) → 分时预览(1.4，右留白) → 涨幅(1.5) → 涨停原因(1fr) → 其余原站宽度 */
-    grid-template-columns: 2.05rem 1.4rem 1.5rem minmax(4.5rem, 1fr) 2.5rem 2.5rem 1.68rem .9rem 1.2rem 1.4rem 1.4rem 1.1rem 1.6rem 1.6rem;
-    min-width: 25.9rem;
+    /* 顺序：股票 → 分时预览(固定列宽，右侧留白) → 涨幅 → 涨停原因 → 其余原站宽度；列间不留独立间隙 */
+    grid-template-columns: 2.05rem 6rem 1.5rem 4.5rem 2.5rem 2.5rem 1.68rem .9rem 1.2rem 1.4rem 1.4rem 1.1rem 1.6rem 1.6rem;
+    min-width: 30.6rem;
     width: 100%;
 }
 
-/* 分时预览与涨幅列之间留间距 */
-.zt-cls-c0 {
-    padding-right: .18rem;
+.zt-cls-c2 {
+    padding-left: .08rem;
 }
 
 /* 排序箭头：复刻原站 .nav-icon 的上下三角（.088rem 边框 + 底部/顶部对齐） */
@@ -1075,16 +1081,16 @@ body.zt-fenshi-open .zt-mini-strip {
 
 .zt-cls-name {
     display: block;
-    font-size: .36rem;
+    font-size: .30rem;
     color: #333;
-    line-height: .4rem;
+    line-height: .34rem;
 }
 
 .zt-cls-code {
     display: block;
-    font-size: .26rem;
+    font-size: .22rem;
     color: #999;
-    line-height: .34rem;
+    line-height: .30rem;
 }
 
 /* 涨幅列下方价格小字（与原站适配器写入价格的位置一致） */
@@ -1103,10 +1109,16 @@ body.zt-fenshi-open .zt-mini-strip {
     color: #090;
 }
 
+/* 分时预览：折线保持原站固定宽度，右侧留白放在单元格内边距里 */
+.zt-cls-c0 {
+    padding: .03rem 4.3rem .03rem .04rem;
+}
+
 .zt-cls-c0 svg {
-    width: 100%;
-    height: .4rem;
+    width: 1.6rem;
+    height: .86rem;
     display: block;
+    box-sizing: border-box;
 }
 
 /* 涨停原因列：允许两行显示（与原站长文本截断一致） */
@@ -1141,4 +1153,335 @@ body.zt-fenshi-open .zt-mini-strip {
     font-size: .22rem;
     color: #bbb;
     text-align: center;
+}
+
+/* ================= TODO67 暗色主题（与每日复盘 tab 同配色：#0f172a / #1e293b / #e2e8f0） =================
+   统一覆盖原站卡片、tab 与自建面板的背景/前景/边框；红涨 #ef4444、绿跌 #22c55e、链接 #60a5fa。 */
+
+/* 原站通用基础类（顶部日期栏/主 tab/勾选行/整页 wrapper/统计卡都带 basic-bgColor） */
+.basic-bgColor-card,
+.basic-global-bgColor,
+.select-iconBox,
+.date-picker-bottom,
+.picker-wrapper,
+.picker-day,
+.picker-pickDate,
+.basic-bgColor,
+.date-picker,
+.tab-bar,
+.app-checkbox,
+.limtupStrength-wrapper,
+.limtupStrength-box,
+.stcokList-box .tab-left,
+.stcokList-box .swiper-fenshi,
+.zt-mini-strip,
+.zt-filter-btn,
+/* 最强风口：自建 tab 栏 + 题材卡 + 成分股按钮 */
+.zt-best-tabs,
+.block-cell-wrapper,
+button.basic-text-jump-blue,
+/* 连板天梯：表格行容器 */
+.ladder-wrapper,
+.ladder-count,
+.item-wrapper {
+    background: #0f172a !important;
+    color: #e2e8f0 !important;
+    border-color: #334155 !important;
+}
+
+.basic-text,
+.basic-text-head,
+.basic-text-assist {
+    color: #e2e8f0 !important;
+}
+
+/* 查看全部概念弹窗（hxm 弹层）暗色化 */
+.hxm-overlay .hxm-popup {
+    background: #0f172a !important;
+    color: #e2e8f0 !important;
+    border-color: #334155 !important;
+}
+
+.hxm-overlay .hxm-popup .list-item-content {
+    background: #1e293b !important;
+    color: #e2e8f0 !important;
+    border-color: #334155 !important;
+}
+
+.hxm-overlay .hxm-popup .list-item-content:nth-child(even) {
+    background: #16213a !important;
+}
+
+.hxm-overlay .hxm-popup .basic-text,
+.hxm-overlay .hxm-popup .basic-text-head,
+.hxm-overlay .hxm-popup .basic-text-assist {
+    color: #e2e8f0 !important;
+}
+
+/* 涨停分类选中态强化，避免暗色下看不出高亮 */
+.zt-cls-tabs .zt-cls-tab.on {
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 #e93030;
+}
+
+.zt-cls-side-item.on {
+    font-weight: 600;
+    border-left: 2px solid #e93030;
+}
+
+/* 日期图标：原站内嵌图标偏暗，暗色下提亮 */
+.select-icon[data-v-46df41cd] {
+    filter: brightness(0) invert(.8) !important;
+}
+
+/* 自建分类面板标题文字 */
+.zt-cls-mainhead,
+.zt-cls-mainhead span {
+    color: #e2e8f0 !important;
+}
+
+/* 最强风口汇总视图（自建） */
+.zt-sum-head,
+.zt-sum-row {
+    background: #0f172a !important;
+    color: #e2e8f0 !important;
+    border-color: #334155 !important;
+}
+
+.zt-sum-row:nth-child(even) {
+    background: #16213a !important;
+}
+
+.zt-dedup-input {
+    background: #1e293b !important;
+    color: #e2e8f0 !important;
+    border: 1px solid #334155 !important;
+}
+
+/* 原站卡片与列表容器 */
+.swiper-card,
+.stcokList-box,
+.select-wrapper-top,
+.tab-box,
+.table-wrapper,
+.cell-wrapper[data-v-b5009508],
+.boardWran-box {
+    background: #0f172a !important;
+    color: #e2e8f0 !important;
+    border-color: #334155 !important;
+    box-shadow: none !important;
+}
+
+.cell-wrapper .cell-header[data-v-b5009508],
+.cell-wrapper .header-fall[data-v-b5009508] {
+    background: #1e293b !important;
+    border-bottom-color: #334155 !important;
+}
+
+/* 卡片标题/数值文字：黑灰文字转亮色；原站红/绿文字保留原色 */
+.cell-wrapper .cell-header *:not(.basic-text-rise-red):not(.basic-text-fall-green),
+.cell-wrapper .cell-body *:not(.basic-text-rise-red):not(.basic-text-fall-green),
+.stcokList-box .tab-left-code,
+.stcokList-box .swiper-table-text,
+.stcokList-box .zt-stock-tip {
+    color: #e2e8f0 !important;
+}
+
+.stcokList-box .tab-item,
+.stcokList-box .tab-item.select {
+    color: #e2e8f0 !important;
+}
+
+.stcokList-box .tab-item.select {
+    background: rgba(239, 68, 68, .15) !important;
+    border-color: transparent !important;
+}
+
+/* 自建 tab 栏（暗色态） */
+.zt-cls-tabs .zt-cls-tab {
+    border-color: #334155 !important;
+    color: #e2e8f0 !important;
+}
+
+.zt-cls-tabs .zt-cls-tab.on {
+    background: rgba(239, 68, 68, .16) !important;
+    border-color: transparent !important;
+    color: #f87171 !important;
+}
+
+/* 自建分类面板 */
+.zt-cls-panel,
+.zt-cls-side,
+.zt-cls-main {
+    background: #0f172a !important;
+    color: #e2e8f0 !important;
+    border-color: #334155 !important;
+}
+
+.zt-cls-side-item,
+.zt-cls-side-item.on {
+    color: #e2e8f0 !important;
+}
+
+.zt-cls-side-item.on {
+    background: rgba(239, 68, 68, .16) !important;
+    color: #f87171 !important;
+}
+
+.zt-cls-side-item span,
+.zt-cls-price,
+.zt-cls-code,
+.zt-cls-c4,
+.zt-cls-c5,
+.zt-cls-c6,
+.zt-cls-c7,
+.zt-cls-c8,
+.zt-cls-c9,
+.zt-cls-c10,
+.zt-cls-c11,
+.zt-cls-c12,
+.zt-cls-c13 {
+    color: #94a3b8 !important;
+}
+
+.zt-cls-head-row,
+.zt-cls-row,
+.zt-cls-c3,
+.zt-cls-name {
+    color: #e2e8f0 !important;
+}
+
+.zt-cls-head-row {
+    background: #1e293b !important;
+    border-bottom-color: #334155 !important;
+}
+
+.zt-cls-row {
+    border-bottom-color: #1e293b !important;
+}
+
+.zt-cls-panel {
+    border-top-color: #334155 !important;
+}
+
+.zt-cls-side {
+    border-right-color: #334155 !important;
+}
+
+.zt-cls-img {
+    color: #60a5fa !important;
+}
+
+/* 打板预警 / 最强风口自建容器同步暗色 */
+.zt-warning-box,
+.zt-warning-box .zt-warn-item,
+.zt-best-summary,
+.zt-best-summary .zt-stock-name {
+    background: #0f172a !important;
+    color: #e2e8f0 !important;
+    border-color: #334155 !important;
+}
+
+.zt-warn-hidden {
+    display: none !important;
+}
+
+/* 涨跌色（暗色下提高对比度） */
+.zt-cls-c2.up,
+.zt-best-summary .up,
+.stcokList-box .up {
+    color: #ef4444 !important;
+}
+
+.zt-cls-c2.down,
+.zt-best-summary .down,
+.stcokList-box .down {
+    color: #22c55e !important;
+}
+
+/* 连板天梯：文字色与边框统一（分组底色见上方 data-zt-h 规则） */
+.board-ladder .ladder-wrapper[data-zt-h] {
+    color: #e2e8f0 !important;
+    border-color: #334155 !important;
+}
+
+/* 左侧连板数单元格边框与右侧列表一致 */
+.board-ladder .count-ladder,
+.board-ladder .left-wrapepr,
+.board-ladder .ladder-wrapper {
+    border: 1px solid #334155 !important;
+    box-sizing: border-box !important;
+}
+
+/* 排序箭头：未选中灰蓝、选中红 */
+.zt-cls-nav i:first-child {
+    border-bottom-color: #64748b !important;
+}
+
+.zt-cls-nav i:last-child {
+    border-top-color: #64748b !important;
+}
+
+.zt-cls-nav i.up {
+    border-bottom-color: #f87171 !important;
+}
+
+.zt-cls-nav i.down {
+    border-top-color: #f87171 !important;
+}
+
+/* 暗色滚动条（与每日复盘一致；含页面右侧全局滚动条） */
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+::-webkit-scrollbar-track {
+    background: #0f172a !important;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #475569 !important;
+    border: 2px solid #0f172a !important;
+    border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #64748b !important;
+}
+
+::-webkit-scrollbar-corner {
+    background: #0f172a !important;
+}
+
+/* TODO67 十次迭代：表格边框对齐每日复盘涨跌停表格（表头/外框 #334155，单元格 #1e293b） */
+:root {
+    --zt-line-cell: #1e293b;
+    --zt-line-strong: #334155;
+}
+
+/* 右侧股票格原有独立背景会盖住 .ladder-wrapper 的分组底色，必须透明 */
+.board-ladder .ladder-wrapper .stock-list,
+.board-ladder .ladder-wrapper .stock-list .item-wrapper {
+    background: transparent !important;
+}
+
+/* 单元格分隔线：弱对比，与每日复盘表格行线一致 */
+.board-ladder .ladder-wrapper[data-zt-h] .count-ladder,
+.board-ladder .ladder-wrapper[data-zt-h] .left-wrapepr,
+.board-ladder .ladder-wrapper[data-zt-h] .stock-list .item-wrapper,
+.stcokList-box .table-wrapper .tab-item .tab-left-contentBox,
+.stcokList-box .table-wrapper .swiper-table-item,
+.zt-cls-row {
+    border-color: var(--zt-line-cell) !important;
+}
+
+/* 表头/面板外框：稍强但仍非纯白 */
+.board-ladder .ladder-wrapper[data-zt-h],
+.stcokList-box .select-wrapper-top .tab-box .swiper-table-item,
+.cell-wrapper .cell-header[data-v-b5009508],
+.zt-cls-head-row,
+.zt-cls-panel,
+.zt-cls-side {
+    border-color: var(--zt-line-strong) !important;
 }
