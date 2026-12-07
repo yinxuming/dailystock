@@ -4,6 +4,7 @@ const vm = require('vm');
 const path = require('path');
 
 const CODE = fs.readFileSync(path.join(__dirname, '..', 'vendor', 'zt_proxy_adapter.js'), 'utf8');
+const CSS = fs.readFileSync(path.join(__dirname, '..', 'vendor', 'zt_ui_override.css'), 'utf8');
 let passed = 0, failed = 0;
 function assert(name, ok) {
     if (ok) { passed++; console.log('PASS ' + name); }
@@ -50,6 +51,25 @@ assert('分类缓存16点定型门槛',
     C.boardCacheSettled('20261204', new Date(Date.UTC(2026, 11, 4, 7))) === false
     && C.boardCacheSettled('20261204', new Date(Date.UTC(2026, 11, 4, 8))) === true
     && C.boardCacheSettled('20261203', new Date(Date.UTC(2026, 11, 4, 7))) === true);
+assert('连板天梯涨停原因开关默认开启且持久化',
+    CODE.indexOf("var LADDER_REASON_KEY = 'zt_ladder_reason_v1'") >= 0
+    && CODE.indexOf("v === null || v === '1'") >= 0
+    && CODE.indexOf('// TODO71：连板天梯涨停原因开关与股票名称后缀（幂等重放）') >= 0
+    && CSS.indexOf('.zt-ladder-reason-toggle') >= 0);
+assert('连板天梯按 Vue code_list 映射股票代码',
+    CODE.indexOf('data && data.list && data.list[gi]') >= 0
+    && CODE.indexOf('dg.code_list[ii]') >= 0);
+assert('连板天梯涨停原因独立 span，便于股票名/原因分别着色',
+    CODE.indexOf("reasonEl.className = 'zt-ladder-reason';") >= 0
+    && CODE.indexOf(".stock-list .item-wrapper > span") >= 0);
+assert('连板天梯股票名蓝色、涨停原因灰色',
+    CSS.indexOf('#93c5fd !important') >= 0 && CSS.indexOf('.zt-ladder-reason') >= 0
+    && CSS.indexOf('#94a3b8 !important') >= 0);
+assert('连板天梯原因写入防 MutationObserver 重入',
+    CODE.indexOf('var applying = false;') >= 0
+    && CODE.indexOf('if (applying) return;') >= 0
+    && CODE.indexOf('if (nameNode.nodeValue !== name) nameNode.nodeValue = name;') >= 0
+    && CODE.indexOf('if (span.textContent !== name) span.textContent = name;') >= 0);
 assert('涨停原因兜底函数为顶层共用实现',
     CODE.indexOf('function reasonText(row)') >= 0
     && (CODE.match(/function reasonText\(/g) || []).length === 1);
@@ -132,7 +152,6 @@ assert('预警增量合并保留多行且去重',
     && F.warning.rows()[2].code === '600003');
 
 // ---------- 默认全量 + 缓存版本 + 强制重建 + 卡片配色 ----------
-const CSS = fs.readFileSync(path.join(__dirname, '..', 'vendor', 'zt_ui_override.css'), 'utf8');
 assert('分类默认状态=全部+最终涨停时间升序',
     CODE.indexOf("theme: '__all__', sortKey: 'last', sortDesc: false") >= 0);
 assert('每次激活都重置默认筛选与排序',

@@ -1478,6 +1478,39 @@ button.basic-text-jump-blue,
     background: transparent !important;
 }
 
+/* TODO71 连板天梯涨停原因开关：默认开启，点击切换股票名后的（涨停原因） */
+.board-ladder .zt-ladder-reason-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 0 .16rem .24rem;
+    padding: .04rem .18rem;
+    border: 1px solid rgba(148, 163, 184, .42);
+    border-radius: .12rem;
+    background: rgba(30, 41, 59, .85);
+    color: #e2e8f0;
+    font-size: .22rem;
+    line-height: 1.4;
+    cursor: pointer;
+}
+.board-ladder .zt-ladder-reason-toggle:hover {
+    border-color: rgba(248, 113, 113, .7);
+}
+.board-ladder .zt-ladder-reason-toggle.off {
+    color: #94a3b8;
+    background: rgba(15, 23, 42, .75);
+}
+/* 股票名偏蓝，区别于分组背景；涨停原因灰色弱化 */
+.board-ladder .item-wrapper > span[data-zt-raw-name] {
+    color: #93c5fd !important;
+    white-space: normal;
+}
+.board-ladder .item-wrapper > span .zt-ladder-reason {
+    color: #94a3b8 !important;
+    margin-left: .06rem;
+    font-size: .2rem;
+}
+
 /* 单元格分隔线：弱对比，与每日复盘表格行线一致 */
 .board-ladder .ladder-wrapper[data-zt-h] .count-ladder,
 .board-ladder .ladder-wrapper[data-zt-h] .left-wrapepr,

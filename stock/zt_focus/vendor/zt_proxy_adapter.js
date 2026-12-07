@@ -762,6 +762,126 @@
         });
     }
 
+    /**
+     * 连板天梯涨停原因开关（默认开启）：
+     * - 股票代码来自天梯 Vue 数据 code_list，不靠名称模糊匹配；
+     * - 接口 reason_type 优先，空值由 LatestZTReason 共用缓存兜底；
+     * - 开关状态持久化，DOM 重建后由 MutationObserver 幂等重放。
+     */
+    var LADDER_REASON_KEY = 'zt_ladder_reason_v1';
+    var LadderReason = (function () {
+        // MutationObserver 观察 childList；本模块写 DOM 时必须防重入，否则会形成死循环
+        var applying = false;
+
+        /** 读取开关状态；无历史值时默认开启 */
+        function enabled() {
+            try {
+                var v = localStorage.getItem(LADDER_REASON_KEY);
+                return v === null || v === '1';
+            } catch (e) { return true; }
+        }
+
+        /** 保存开关状态并立即重放天梯名称 */
+        function setEnabled(on) {
+            try { localStorage.setItem(LADDER_REASON_KEY, on ? '1' : '0'); } catch (e) { /* 存储失败仅影响持久化 */ }
+            apply();
+        }
+
+        /** 幂等注入/更新开关按钮 */
+        function ensureToggle(box) {
+            var btn = box.querySelector('.zt-ladder-reason-toggle');
+            if (!btn) {
+                btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'zt-ladder-reason-toggle';
+                btn.addEventListener('click', function () { setEnabled(!enabled()); });
+                box.insertBefore(btn, box.firstChild);
+            }
+            var on = enabled();
+            var text = '涨停原因：' + (on ? '开' : '关');
+            if (btn.textContent !== text) btn.textContent = text;
+            if (on) btn.classList.remove('off');
+            else btn.classList.add('off');
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            return btn;
+        }
+
+        /** 只保留股票原始名称，避免叠加历史原因后缀（原因已拆成独立 span） */
+        function rawName(span) {
+            if (!span.dataset.ztRawName) {
+                var clone = span.cloneNode(true);
+                var reason = clone.querySelector('.zt-ladder-reason');
+                if (reason && reason.parentNode) reason.parentNode.removeChild(reason);
+                span.dataset.ztRawName = String(clone.textContent || '')
+                    .replace(/\s*（(?:[^）]+)）\s*$/, '').trim();
+            }
+            return span.dataset.ztRawName;
+        }
+
+        /**
+         * 把原因文本写到天梯股票名后面：名称（原因）。
+         * 取不到代码/原因时只显示原始名称，不影响原有展示。
+         */
+        function apply() {
+            if (applying) return;
+            applying = true;
+            try {
+                var box = document.querySelector('.board-ladder');
+                if (!box) return;
+                ensureToggle(box);
+                var vm = box.__vue__;
+                var data = vm && vm['$data'];
+                var groups = Array.prototype.slice.call(box.querySelectorAll('.ladder-wrapper'));
+                var on = enabled();
+                groups.forEach(function (group, gi) {
+                    var dg = data && data.list && data.list[gi];
+                    var items = group.querySelectorAll('.stock-list .item-wrapper > span');
+                    Array.prototype.forEach.call(items, function (span, ii) {
+                        var name = rawName(span);
+                        if (!name) return;
+                        var item = dg && dg.code_list && dg.code_list[ii];
+                        var code = (item && normCode(item.code)) || rowNameIndex[name] || '';
+                        var reason = '';
+                        if (code && on) {
+                            reason = reasonText({
+                                code: code,
+                                reason_type: rowData[code] && rowData[code].reason_type
+                            });
+                        }
+                        var reasonEl = span.querySelector('.zt-ladder-reason');
+                        if (on && reason) {
+                            // 股票名作为文本节点，原因作为独立 span，便于分别设置蓝/灰颜色
+                            var nameNode = span.firstChild && span.firstChild.nodeType === 3
+                                ? span.firstChild : document.createTextNode('');
+                            if (nameNode.parentNode !== span) span.insertBefore(nameNode, span.firstChild);
+                            if (nameNode.nodeValue !== name) nameNode.nodeValue = name;
+                            if (!reasonEl) {
+                                reasonEl = document.createElement('span');
+                                reasonEl.className = 'zt-ladder-reason';
+                                span.appendChild(reasonEl);
+                            }
+                            var reasonTextValue = '（' + reason + '）';
+                            if (reasonEl.textContent !== reasonTextValue) reasonEl.textContent = reasonTextValue;
+                        } else {
+                            if (reasonEl && reasonEl.parentNode) reasonEl.parentNode.removeChild(reasonEl);
+                            if (span.textContent !== name) span.textContent = name;
+                        }
+                    });
+
+                });
+            } finally {
+                applying = false;
+            }
+        }
+
+        return { enabled: enabled, setEnabled: setEnabled, apply: apply };
+    })();
+
+    // 共用原因缓存异步到达后重放一次，保证首屏 HTTP 慢时也能补上原因
+    if (typeof LatestZTReason !== 'undefined' && typeof LatestZTReason.ready === 'function') {
+        LatestZTReason.ready().then(function () { LadderReason.apply(); });
+    }
+
     // ---------- TODO55 最强风口：详细/汇总子 tab ----------
     /**
      * 最强风口汇总模块：把原站内容整体视为「详细」，旁路新增「汇总」视图。
@@ -2091,6 +2211,8 @@
             ensureFilterDialog();
             applyFilters();
             applyLadderColors();
+            // TODO71：连板天梯涨停原因开关与股票名称后缀（幂等重放）
+            LadderReason.apply();
             // TODO55：最强风口详细/汇总子 tab（幂等注入 + 数据变化才重渲染）
             BestWindSummary.sync();
             // TODO67：涨停分类自建容器（tab 注入；激活态维持隐藏/渲染，签名变化才写 DOM）
@@ -2105,7 +2227,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=69';
+        link.href = 'vendor/zt_ui_override.css?v=71';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -2141,6 +2263,13 @@
                 rowData[c] = r;
                 if (r.name) rowNameIndex[String(r.name).trim()] = c;
             }
+        },
+        // TODO71 连板天梯涨停原因开关诊断/单测入口
+        ladderReason: {
+            key: LADDER_REASON_KEY,
+            enabled: LadderReason.enabled,
+            setEnabled: LadderReason.setEnabled,
+            apply: LadderReason.apply
         },
         // TODO55 最强风口汇总诊断/单测入口
         bestSummary: {
