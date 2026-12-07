@@ -136,6 +136,14 @@
         return m ? m[0] : '';
     }
 
+    /** TODO70：展示用涨停原因（接口优先，空值从共用最近原因缓存兜底） */
+    function reasonText(row) {
+        if (typeof LatestZTReason !== 'undefined') {
+            return LatestZTReason.resolve(row && row.code, row && row.reason_type);
+        }
+        return String((row && row.reason_type) || '').trim();
+    }
+
     /** 拦截池接口响应：抓取 code→time_preview(9004)/change_rate + TODO53 全字段行缓存 */
     function capturePoolResponse(xhr) {
         try {
@@ -922,13 +930,6 @@
             return '涨停原因：' + (reason || '—')
                 + '\n首次涨停：' + tsToHMS(s && s.first_limit_up_time)
                 + '\n最终涨停：' + tsToHMS(s && s.last_limit_up_time);
-        }
-
-        /** TODO70：展示用涨停原因（接口优先，空值从最近原因缓存兜底） */
-        function reasonText(s) {
-            return (typeof LatestZTReason !== 'undefined')
-                ? LatestZTReason.resolve(s && s.code, s && s.reason_type)
-                : String((s && s.reason_type) || '').trim();
         }
 
         /** 表头排序图标：仅当前排序列显示高亮箭头 */

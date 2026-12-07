@@ -50,6 +50,9 @@ assert('分类缓存16点定型门槛',
     C.boardCacheSettled('20261204', new Date(Date.UTC(2026, 11, 4, 7))) === false
     && C.boardCacheSettled('20261204', new Date(Date.UTC(2026, 11, 4, 8))) === true
     && C.boardCacheSettled('20261203', new Date(Date.UTC(2026, 11, 4, 7))) === true);
+assert('涨停原因兜底函数为顶层共用实现',
+    CODE.indexOf('function reasonText(row)') >= 0
+    && (CODE.match(/function reasonText\(/g) || []).length === 1);
 assert('分类缓存使用 v2 键且写入受16点门槛约束',
     CODE.indexOf("cacheRead('zt_cls_board_v2_', date)") >= 0
     && CODE.indexOf("cacheWrite('zt_cls_board_v2_', date,") >= 0
