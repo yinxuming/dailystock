@@ -218,8 +218,7 @@
                     }
                     // TODO62：实时异动 change 接口整块缓存，自建预警容器直接消费，不依赖原站 Vue DOM
                     if (url.indexOf('/limit_up/change') >= 0) {
-                        warningData = d.data.slice();
-                        warningVersion++;
+                        mergeWarningData(d.data);
                         scheduleWarningRender();
                     }
                     list = [];
@@ -425,6 +424,28 @@
     /** TODO62 打板预警接口缓存：change 接口原始行数组（code/name/type/time，秒级时间戳） */
     var warningData = [];
     var warningVersion = 0;
+
+    /** change 接口每次返回增量；追加合并去重，避免整卡被最新一条覆盖 */
+    function mergeWarningData(incoming) {
+        var seen = Object.create(null);
+        function key(r) {
+            return [r && r.code, r && r.type, r && r.time, r && r.name].join('|');
+        }
+        var merged = warningData.slice();
+        for (var i = 0; i < warningData.length; i++) seen[key(warningData[i])] = true;
+        for (var j = 0; j < incoming.length; j++) {
+            var row = incoming[j];
+            if (!row) continue;
+            var k = key(row);
+            if (seen[k]) continue;
+            seen[k] = true;
+            merged.push(row);
+        }
+        // 防御性限长：同一交易日实时异动最多保留 120 条，超出丢弃最早的
+        if (merged.length > 120) merged = merged.slice(-120);
+        warningData = merged;
+        warningVersion++;
+    }
 
     // ---------- TODO67 涨停分类数据缓存 ----------
     /** 涨停池行代码（按池接口返回顺序，排除其他池）；池URL切日时清空 */
@@ -897,10 +918,17 @@
 
         /** 股票 hover tip 文本：涨停原因 + 首次/最终涨停时间 */
         function tipText(s) {
-            var reason = String((s && s.reason_type) || '').trim();
+            var reason = reasonText(s);
             return '涨停原因：' + (reason || '—')
                 + '\n首次涨停：' + tsToHMS(s && s.first_limit_up_time)
                 + '\n最终涨停：' + tsToHMS(s && s.last_limit_up_time);
+        }
+
+        /** TODO70：展示用涨停原因（接口优先，空值从最近原因缓存兜底） */
+        function reasonText(s) {
+            return (typeof LatestZTReason !== 'undefined')
+                ? LatestZTReason.resolve(s && s.code, s && s.reason_type)
+                : String((s && s.reason_type) || '').trim();
         }
 
         /** 表头排序图标：仅当前排序列显示高亮箭头 */
@@ -1297,9 +1325,25 @@
             } catch (e) { return null; }
         }
 
+        /**
+         * TODO69：board_group_data 数据是否已定型，允许写入长期分类缓存。
+         * 当天16点前同花顺接口可能仍返回上一交易日数据，因此不落盘。
+         */
+        function boardCacheSettled(date, bjNow) {
+            if (!date) return false;
+            // bjNow 若为 Date 对象，需先显式换算成北京时间的 UTC 表示再取年月日/小时
+            var d = new Date((bjNow ? bjNow.getTime() : Date.now()) + 8 * 3600 * 1000);
+            var p = function (n) { return ('0' + n).slice(-2); };
+            var today = '' + d.getUTCFullYear() + p(d.getUTCMonth() + 1) + p(d.getUTCDate());
+            if (date !== today) return date < today;
+            return d.getUTCHours() >= 16;
+        }
+
         /** 写入按日期缓存（超限静默失败，不影响主流程） */
         function cacheWrite(prefix, date, data) {
             if (!date) return;
+            // TODO69：board_group_data 当日16点前可能是上一交易日数据，禁止写入本地缓存
+            if (prefix === 'zt_cls_board_v2_' && !boardCacheSettled(date)) return;
             var o = { date: date, at: Date.now() };
             for (var k in data) o[k] = data[k];
             lsSet(prefix + date, JSON.stringify(o));
@@ -1465,7 +1509,7 @@
             if (state.sortKey) rows = sortRows(rows, state.sortKey, state.sortDesc);
             var html = '<div class="zt-cls-mainhead"><span>涨停池 · ' + esc(
                 state.theme === '__all__' ? '全部' : state.theme) + '（' + rows.length + '）</span>'
-                + '<a class="zt-cls-img" target="_blank" rel="noopener" href="'
+                + '<a class="zt-cls-img" target="_blank" rel="noopener" title="summary_image：同花顺交易日16点后更新当天数据；16点前可能仍显示上一交易日，15-16点可能404" href="'
                 + esc(summaryImageUrl(ztDate || bjToday())) + '">涨停简图↗</a></div>';
             html += '<div class="zt-cls-head-row zt-cls-head-wide">'
                 + '<div class="zt-cls-c1" data-sort="name">股票' + sortIcon('name') + '</div>'
@@ -1493,7 +1537,7 @@
                     + '<div class="zt-cls-c2 ' + (ch > 0 ? 'up' : ch < 0 ? 'down' : '') + '">'
                     + fmtPct(r.change_rate)
                     + '<span class="zt-cls-price">' + esc(r.latest || r['10'] || '—') + '</span></div>'
-                    + '<div class="zt-cls-c3">' + esc(r.reason_type || '—') + '</div>'
+                    + '<div class="zt-cls-c3">' + esc(reasonText(r) || '—') + '</div>'
                     + '<div class="zt-cls-c4">' + hms(r.first_limit_up_time) + '</div>'
                     + '<div class="zt-cls-c5">' + hms(r.last_limit_up_time) + '</div>'
                     + '<div class="zt-cls-c6">' + esc(r.limit_up_type || '—') + '</div>'
@@ -1734,11 +1778,11 @@
 
         /** 主动拉取题材分类（每交易日一次；nativeFetch 不存在时静默跳过） */
         function fetchBoardGroup(force) {
-            var date = ztDate || findCachedDate('zt_cls_board_') || bjToday();
+            var date = ztDate || findCachedDate('zt_cls_board_v2_') || bjToday();
             if (!ztDate && date && date <= bjToday()) ztDate = date;
             if (!force && boardFetchedDate === date) return;
             // 先读本机缓存：历史已收盘日长期复用；当日 TTL 内复用，避免重复请求
-            var cached = force ? null : cacheRead('zt_cls_board_', date);
+            var cached = force ? null : cacheRead('zt_cls_board_v2_', date);
             if (cached && cached.groups) {
                 boardGroups = { groups: cached.groups, byCode: cached.byCode || Object.create(null) };
                 boardVersion++;
@@ -1755,7 +1799,7 @@
                     if (parsed.groups.length) {
                         boardGroups = parsed;
                         boardVersion++;
-                        cacheWrite('zt_cls_board_', date,
+                        cacheWrite('zt_cls_board_v2_', date,
                             { groups: parsed.groups, byCode: parsed.byCode });
                         scheduleZtClassifyRender();
                     }
@@ -1791,6 +1835,7 @@
             savePoolCache: savePoolCache, tryRestorePoolCache: tryRestorePoolCache,
             parseBoardGroup: parseBoardGroup, pickCodes: pickCodes, sortRows: sortRows,
             classifyUrl: classifyUrl, summaryImageUrl: summaryImageUrl,
+            boardCacheSettled: boardCacheSettled,
             isActive: function () { return state.active; },
             theme: function () { return state.theme; },
             /** 数据到货后强制重建，避免渲染签名未变化留下空面板 */
@@ -2129,6 +2174,8 @@
             rows: WarningBoard.rows,
             hms: WarningBoard.hms,
             typeText: WarningBoard.typeText,
+            /** 单测入口：模拟 change 接口增量到达（内部做合并去重） */
+            append: mergeWarningData,
             inject: function (list) {
                 warningData = list || [];
                 warningVersion++;
@@ -2142,6 +2189,7 @@
             sortRows: ZtClassify.sortRows,
             classifyUrl: ZtClassify.classifyUrl,
             summaryImageUrl: ZtClassify.summaryImageUrl,
+            boardCacheSettled: ZtClassify.boardCacheSettled,
             groups: function () { return boardGroups ? boardGroups.groups : []; },
             byCode: function () { return boardGroups ? boardGroups.byCode : null; },
             ztCodes: function () { return ztCodes.slice(); },

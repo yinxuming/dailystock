@@ -271,10 +271,23 @@ const FupanRenderer = (function () {
             if (arr.length) return arr;
         }
         if (granularity === 'reason') {
-            const arr = String(s.reasonType || '').split('+').map(x => x.trim()).filter(Boolean);
+            const arr = reasonText(s).split('+').map(x => x.trim()).filter(Boolean);
             if (arr.length) return arr;
         }
         return [stockSector(s, granularity === 'coarse' ? 'coarse' : 'fine')];
+    }
+
+    /**
+     * TODO70：展示用涨停原因（接口字段优先，空值从最近原因缓存兜底）
+     * @param {Object} s 池条目
+     * @returns {string} 涨停原因文本
+     */
+    function reasonText(s) {
+        if (!s) return '';
+        if (typeof LatestZTReason !== 'undefined') {
+            return LatestZTReason.resolve(s.code, s.reasonType);
+        }
+        return String(s.reasonType || '').trim();
     }
 
     /**
@@ -1403,8 +1416,10 @@ const FupanRenderer = (function () {
         try {
             const detail = (typeof FupanData !== 'undefined' && FupanData.getStockDetail)
                 ? await FupanData.getStockDetail(ztDetailDate || StockAPI.todayStr(), code) : null;
-            body.innerHTML = '<div class="fp-detail-subtitle">涨停原因：'
-                + esc((detail && detail.reasonType) || knownType || '--') + '</div>'
+            const reason = (detail && detail.reasonType)
+                || (typeof LatestZTReason !== 'undefined' ? LatestZTReason.resolve(code, knownType) : knownType)
+                || '--';
+            body.innerHTML = '<div class="fp-detail-subtitle">涨停原因：' + esc(reason) + '</div>'
                 + '<div class="fp-reason-info">' + esc((detail && detail.reasonInfo)
                     || '该股最强风口接口未返回详细原因（reason_info）。请确认代理可用后重新点击重试。') + '</div>';
         } catch (e) {
@@ -1455,7 +1470,7 @@ const FupanRenderer = (function () {
                 <td class="fp-lb" data-v="${s.lbCount ?? ''}">${s.lbCount ?? 1}板</td>
                 <td>${esc(s.stats || '--')}</td>
                 <td>${typeBadge(s.limitType)}</td>
-                <td class="fp-reason-cell" data-fp-detail-reason="${esc(s.code)}" data-fp-detail-name="${esc(s.name)}" data-fp-detail-type="${esc(s.reasonType || '')}" title="点击显示涨停原因详情">${esc(s.reasonType || '详情')}</td>
+                <td class="fp-reason-cell" data-fp-detail-reason="${esc(s.code)}" data-fp-detail-name="${esc(s.name)}" data-fp-detail-type="${esc(reasonText(s))}" title="点击显示涨停原因详情">${esc(reasonText(s) || '详情')}</td>
                 <td data-v="${s.lhb && s.lhb.onList ? (s.lhb.netBuy || 0) : ''}"
                     title="${s.lhb && s.lhb.onList ? esc(s.lhb.interp || s.lhb.reason || '') : ''}">${lhbCell(s.lhb, s.code)}</td>
                 <td class="fp-industry" title="${esc(s.industry || '')}">${esc(s.industry || '--')}</td>

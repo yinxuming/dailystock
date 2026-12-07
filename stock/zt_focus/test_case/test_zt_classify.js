@@ -46,6 +46,14 @@ const C = F.classify;
 // ---------- URL 生成 ----------
 assert('分类 URL：date 去横线', C.classifyUrl('2026-12-04') === 'https://ozone.10jqka.com.cn/open/api/draw_lots/v1/rank/board_group_data?date=20261204');
 assert('简图 URL：date 去横线', C.summaryImageUrl('2026-12-04') === 'https://ozone.10jqka.com.cn/open/api/draw_lots/v1/rank/summary_image?date=20261204');
+assert('分类缓存16点定型门槛',
+    C.boardCacheSettled('20261204', new Date(Date.UTC(2026, 11, 4, 7))) === false
+    && C.boardCacheSettled('20261204', new Date(Date.UTC(2026, 11, 4, 8))) === true
+    && C.boardCacheSettled('20261203', new Date(Date.UTC(2026, 11, 4, 7))) === true);
+assert('分类缓存使用 v2 键且写入受16点门槛约束',
+    CODE.indexOf("cacheRead('zt_cls_board_v2_', date)") >= 0
+    && CODE.indexOf("cacheWrite('zt_cls_board_v2_', date,") >= 0
+    && CODE.indexOf('!boardCacheSettled(date)) return;') >= 0);
 assert('rank 接口走代理（无 CORS 头，必须代理）', (() => {
     const xhr = new ctx.XMLHttpRequest();
     xhr.open('GET', 'https://ozone.10jqka.com.cn/open/api/draw_lots/v1/rank/board_group_data?date=20261204');
@@ -106,6 +114,19 @@ C.inject(PAYLOAD, ['600519', '000001'], '20261204');
 assert('注入后 groups/ztCodes/date 可读',
     C.groups().length === 2 && C.ztCodes().join(',') === '600519,000001' && C.date() === '20261204');
 assert('独立打开时面板未激活（无 DOM）', C.isActive() === false);
+
+// ---------- 打板预警增量合并 ----------
+F.warning.inject([{ code: '600001', type: 1, time: 300, name: 'A' }]);
+F.warning.append([
+    { code: '600002', type: 2, time: 200, name: 'B' },
+    { code: '600001', type: 1, time: 300, name: 'A' },   // 同条重复不新增
+    { code: '600003', type: 3, time: 100, name: 'C' }
+]);
+assert('预警增量合并保留多行且去重',
+    F.warning.rows().length === 3
+    && F.warning.rows()[0].code === '600001'
+    && F.warning.rows()[1].code === '600002'
+    && F.warning.rows()[2].code === '600003');
 
 // ---------- 默认全量 + 缓存版本 + 强制重建 + 卡片配色 ----------
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'vendor', 'zt_ui_override.css'), 'utf8');

@@ -265,6 +265,27 @@ const FupanData = (function () {
         return JSON.parse(JSON.stringify(obj || {}));
     }
 
+    /** 北京时间 Date（UTC+8 显式换算，避免本地时区影响） */
+    function bjDate(ts) {
+        return new Date((ts ?? Date.now()) + 8 * 3600 * 1000);
+    }
+
+    /** 北京今天 YYYYMMDD */
+    function bjToday() {
+        return bjDate().toISOString().slice(0, 10).replace(/-/g, '');
+    }
+
+    /**
+     * TODO69：board_group_data 是否已定型，允许进入实时字段缓存。
+     * 当天16点前同花顺接口可能仍返回上一交易日数据，不能落盘。
+     */
+    function boardGroupCacheSettled(compact, savedAt) {
+        if (!compact) return false;
+        const today = bjToday();
+        if (compact !== today) return compact < today;
+        return bjDate(savedAt).getUTCHours() >= 16;
+    }
+
     /**
      * 是否盘中：仅今天 + 交易时段按实时处理；其余时段按已收盘处理。
      * @param {string} dateStr YYYY-MM-DD
@@ -289,6 +310,8 @@ const FupanData = (function () {
             if (!raw) return null;
             const payload = JSON.parse(raw);
             if (!payload || !Number.isFinite(payload.savedAt) || !payload.pools) return null;
+            // TODO69：同一天16点前的题材分类可能是前一天数据，读取缓存时先剥掉
+            if (!boardGroupCacheSettled(compact, payload.savedAt)) payload.boardGroups = [];
             volatileDayCache.set(compact, payload);
             return payload;
         } catch (e) { return null; }
@@ -365,9 +388,12 @@ const FupanData = (function () {
      * @returns {Object} 回填后的 day
      */
     function saveVolatile(compact, day) {
+        // TODO69：同一天16点前不缓存题材分类，防止接口返回的前一天数据污染缓存
+        const settled = boardGroupCacheSettled(compact);
         const payload = {
             savedAt: Date.now(),
-            boardGroups: Array.isArray(day && day.thsBoardGroupData) ? cloneDay(day.thsBoardGroupData) : [],
+            boardGroups: settled && Array.isArray(day && day.thsBoardGroupData)
+                ? cloneDay(day.thsBoardGroupData) : [],
             pools: {
                 zt: pickVolatileRows(day && day.ztpool),
                 dt: pickVolatileRows(day && day.dtpool),
@@ -858,6 +884,8 @@ const FupanData = (function () {
         // summary / 日期辅助（回写缓存、实时模式补日期）
         isMissingOnGithub,
         buildSummaryEntry,
-        upsertSummaryEntry
+        upsertSummaryEntry,
+        // TODO69：题材分类缓存16点定型判定（测试/上层复用）
+        boardGroupCacheSettled
     };
 })();
