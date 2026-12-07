@@ -144,6 +144,7 @@ assert('涨停分类左右栏共用单个滚动容器',
     && CSS.indexOf('overflow: visible !important;') >= 0);
 
 const PARENT_CSS = fs.readFileSync(path.join(__dirname, '..', 'zt.css'), 'utf8');
+const RENDER_JS = fs.readFileSync(path.join(__dirname, '..', 'zt_render.js'), 'utf8');
 const PARENT_HTML = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
 assert('外壳嵌入层 iframe 不再产生基线滚动',
     PARENT_CSS.indexOf('.zt-focus-frame') >= 0
@@ -152,6 +153,26 @@ assert('外壳嵌入层 iframe 不再产生基线滚动',
 assert('嵌入式涨停聚焦中间层禁止滚动',
     PARENT_CSS.indexOf('body.embedded:has(#page-ztfocus.active)') >= 0);
 assert('父应用加载新版 zt.css', PARENT_HTML.indexOf('zt_focus/zt.css?v=3') >= 0);
+assert('切回涨停强度时通知子页复位到涨停池',
+    RENDER_JS.indexOf("dailystock:ztfocus:activate") >= 0
+    && CODE.indexOf("e.data.type === 'dailystock:ztfocus:activate'") >= 0
+    && CODE.indexOf('resetToDefault: function ()') >= 0);
+assert('父应用加载新版 zt_render.js', PARENT_HTML.indexOf('zt_focus/zt_render.js?v=3') >= 0);
+assert('涨停池首屏请求提升到 limit=200',
+    CODE.indexOf('function boostZtPoolLimit(url)') >= 0
+    && CODE.indexOf("/dataapi\\/limit_up\\/limit_up_pool/.test(url)") >= 0
+    && CODE.indexOf("'$1200'") >= 0);
+assert('涨停池内层滚动触底转发给原站分页',
+    CODE.indexOf('function bindOriginalTableScroll()') >= 0
+    && CODE.indexOf('bindOriginalTableScroll();') >= 0
+    && CODE.indexOf('document.dispatchEvent(evt)') >= 0);
+assert('自建 tab 顺序为涨停池→涨停分类→原站四池',
+    CODE.indexOf("var TAB_LABELS = ['涨停池', '涨停分类', '冲刺涨停', '连板池', '炸板池', '跌停池'];") >= 0
+    && CODE.indexOf("var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];") >= 0);
+assert('点击涨停分类走新下标 1', CODE.indexOf('if (idx === 1) { activate(); return; }') >= 0);
+assert('进入涨停强度默认选中涨停池',
+    /markTab\(0\);\s*switchOriginalTab\(0\);\s*\}, 120\);/.test(CODE)
+    && /bar\.__ztRestored = false;\s*state\.active = false;\s*state\.panel = null;/.test(CODE));
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

@@ -38,16 +38,25 @@
         return base + '/proxy?target=' + encodeURIComponent(raw);
     }
 
+    /** 涨停池首屏只请求 15 条，改为接口上限 200，一次拿全避免内层滚动后分页受代理波动影响 */
+    function boostZtPoolLimit(url) {
+        if (/dataapi\/limit_up\/limit_up_pool/.test(url) && /[?&]limit=15(?:&|$)/.test(url)) {
+            return url.replace(/([?&]limit=)15\b/, '$1200');
+        }
+        return url;
+    }
+
     // 原站 Vue 应用通过 axios 发起 XHR；改写 open，保留原对象方法与原型链
     var NativeXHR = window.XMLHttpRequest;
     function ProxiedXHR() {
         var xhr = new NativeXHR();
         var nativeOpen = xhr.open;
         xhr.open = function (method, url) {
-            // 记录改写前 URL，用于池接口响应捕获（缩小版分时预览数据源）
-            xhr.__ztUrl = String(url || '');
+            // 记录改写后 URL，用于池接口响应捕获（缩小版分时预览数据源）
+            var requestUrl = boostZtPoolLimit(String(url || ''));
+            xhr.__ztUrl = requestUrl;
             xhr.addEventListener('load', function () { capturePoolResponse(xhr); });
-            arguments[1] = proxify(url);
+            arguments[1] = proxify(requestUrl);
             return nativeOpen.apply(xhr, arguments);
         };
         return xhr;
@@ -1250,10 +1259,11 @@
      * 点击题材只重渲染右侧表格，不触碰原站 Vue 状态；sortRows/pickCodes 为纯函数供单测。
      */
     var ZtClassify = (function () {
-        // 自建 tab 栏标签（与原站 tabList 顺序一致，涨停分类置首）；原站栏整体隐藏，不改动其 scoped DOM
-        var TAB_LABELS = ['涨停分类', '涨停池', '冲刺涨停', '连板池', '炸板池', '跌停池'];
+        // 自建 tab 栏标签：涨停池为首位并作为默认页，涨停分类放在涨停池后面；原站栏整体隐藏
+        var TAB_LABELS = ['涨停池', '涨停分类', '冲刺涨停', '连板池', '炸板池', '跌停池'];
         // 原站池类型值：直接调用 TabPanel.handleTabClick(value)，避免隐藏 DOM 后模拟点击失效
-        var TAB_VALUES = ['', 'limit_up_pool', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];
+        // 涨停分类无原站池类型（空串），其余按下标与原站 tabList 对应
+        var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];
         var CACHE_TTL = 10 * 60 * 1000;              // 当日缓存有效期 10 分钟
         var state = { tab: null, bar: null, panel: null, header: null, table: null,
             active: false, theme: '__all__', sortKey: 'last', sortDesc: false, sig: '' };
@@ -1513,7 +1523,7 @@
          * 模拟点击在原站栏隐藏后可能只改 class 不换表，是选中/数据不一致的根因。
          */
         function switchOriginalTab(idx) {
-            if (idx <= 0 || !TAB_VALUES[idx]) return;
+            if (idx < 0 || !TAB_VALUES[idx]) return;
             // Vue 换表后重建 Swiper，需在多个时机把视图拉回数据列，保持 10px 间隙
             setTimeout(refreshSwiperLayout, 300);
             setTimeout(refreshSwiperLayout, 1000);
@@ -1548,8 +1558,9 @@
             if (!bar) {
                 bar = document.createElement('div');
                 bar.className = 'zt-cls-tabs';
-                // 路由切走会销毁自建 tab/面板；新栏按实例重新恢复记忆，旧节点引用与签名必须清空
+                // 路由切走会销毁自建 tab/面板；新栏按实例重新走默认页，旧节点引用与签名必须清空
                 bar.__ztRestored = false;
+                state.active = false;
                 state.panel = null;
                 state.header = null;
                 state.table = null;
@@ -1564,8 +1575,8 @@
                     while (t && t !== bar && !(t.getAttribute && t.getAttribute('data-i'))) t = t.parentElement;
                     if (!t || t === bar) return;
                     var idx = Number(t.getAttribute('data-i')) || 0;
-                    bar.__ztUserInteracted = true;   // 用户已手动选择，默认激活不再覆盖
-                    if (idx === 0) { activate(); return; }
+                    bar.__ztUserInteracted = true;   // 用户已手动选择，默认页切换不再覆盖
+                    if (idx === 1) { activate(); return; }
                     deactivate();
                     switchOriginalTab(idx);
                 });
@@ -1583,12 +1594,14 @@
                     bar.children[k2].classList.toggle('on', TAB_LABELS[k2] === selText);
                 }
             }
-            // 每次新建自建 tab 栏默认进入涨停分类；不再记忆上次选项，避免选中态与数据不一致
+            // 每次新建自建 tab 栏默认进入涨停池；不再记忆上次选项，避免选中态与数据不一致
             if (!bar.__ztRestored && origBar && origBar.querySelectorAll('.tab-item').length) {
                 bar.__ztRestored = true;
                 setTimeout(function () {
                     if (!document.contains(bar) || bar.__ztUserInteracted || state.active) return;
-                    activate();
+                    deactivate();
+                    markTab(0);
+                    switchOriginalTab(0);
                 }, 120);
             }
             return true;
@@ -1634,7 +1647,7 @@
             if (!ztCodes.length) {
                 var boxVm = document.querySelector('.stcokList-box');
                 boxVm = boxVm && boxVm.__vue__;
-                if (boxVm && boxVm.nowType !== 'limit_up_pool') switchOriginalTab(1);
+                if (boxVm && boxVm.nowType !== 'limit_up_pool') switchOriginalTab(0);
             }
             // 分页响应与分类响应到达时间不同，固定延迟强制重建一次，确保全部 37 条最终落地
             setTimeout(function () {
@@ -1645,7 +1658,7 @@
             state.sortKey = 'last';
             state.sortDesc = false;
             state.active = true;
-            markTab(0);
+            markTab(1);
             var panel = ensurePanel();
             if (!panel) return;
             state.panel = panel;
@@ -1781,13 +1794,30 @@
             isActive: function () { return state.active; },
             theme: function () { return state.theme; },
             /** 数据到货后强制重建，避免渲染签名未变化留下空面板 */
-            forceRender: function () { state.sig = ''; render(); }
+            forceRender: function () { state.sig = ''; render(); },
+            /** 再次进入涨停强度时复位到涨停池：隐藏分类面板、清交互标记、切回原站涨停池 */
+            resetToDefault: function () {
+                deactivate();
+                state.active = false;
+                if (state.bar) state.bar.__ztUserInteracted = false;
+                markTab(0);
+                switchOriginalTab(0);
+            }
         };
     })();
 
     /** 分类数据到货后延迟刷新（与 Vue 渲染错开，避免竞态） */
     function scheduleZtClassifyRender() {
         setTimeout(function () { ZtClassify.forceRender(); }, 80);
+    }
+
+    /** 父应用再次激活涨停强度时 iframe 不重载，通过消息把自建页复位到默认涨停池 */
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('message', function (e) {
+            if (e && e.data && e.data.type === 'dailystock:ztfocus:activate') {
+                ZtClassify.resetToDefault();
+            }
+        });
     }
 
     // ---------- 筛选条件弹窗（自建独立 DOM：打开/关闭/应用全部自控，不依赖 vendor 弹层内部状态） ----------
@@ -1892,8 +1922,42 @@
         else anchor.parentElement.appendChild(btn);
     }
 
+    /** 原站分页依赖 document scroll；列表改为内层滚动后需把触底事件转发给原站 Vue */
+    function bindOriginalTableScroll() {
+        var box = document.querySelector('.stcokList-box');
+        if (!box) return;
+        var table = null;
+        for (var i = 0; i < box.children.length; i++) {
+            var child = box.children[i];
+            if (child.classList && child.classList.contains('table-wrapper')) {
+                table = child;
+                break;
+            }
+        }
+        if (!table || table.__ztScrollForwardBound) return;
+        table.__ztScrollForwardBound = true;
+        table.addEventListener('scroll', function () {
+            // 只在接近内层列表底部时转发，避免每次滚动都触发原站翻页
+            if (table.scrollHeight - table.scrollTop - table.clientHeight > 80) return;
+            if (table.__ztLoadMoreTimer) return;
+            table.__ztLoadMoreTimer = setTimeout(function () {
+                table.__ztLoadMoreTimer = null;
+                var evt;
+                if (typeof Event === 'function') evt = new Event('scroll');
+                else if (typeof document.createEvent === 'function') {
+                    evt = document.createEvent('Event');
+                    evt.initEvent('scroll', false, false);
+                }
+                if (evt) document.dispatchEvent(evt);
+            }, 120);
+        }, { passive: true });
+    }
+
     function applyUiOverrides() {
         try {
+            // 把内层滚动触底事件转发给原站分页逻辑，保持涨停池等 tab 能继续加载后续页
+            bindOriginalTableScroll();
+
             // 广告banner：整块移除，避免继续发图片请求和保留跳转逻辑入口
             var banner = document.querySelector('.baner-wrapper');
             if (banner && banner.parentNode) banner.parentNode.removeChild(banner);

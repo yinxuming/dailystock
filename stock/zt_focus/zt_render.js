@@ -18,9 +18,15 @@ const ZTFocus = (function () {
         initialized = true;
     }
 
-    /** tab 激活钩子：首次进入时加载 iframe，后续切回不重载 */
+    /** tab 激活钩子：首次进入时加载 iframe，后续切回不重载，仅通知子页复位到默认涨停池 */
     function onTabActivated() {
         init();
+        const frame = document.getElementById('ztFocusFrame');
+        if (frame && frame.contentWindow) {
+            try {
+                frame.contentWindow.postMessage({ type: 'dailystock:ztfocus:activate' }, '*');
+            } catch (e) { /* 子页尚未就绪时忽略，首次加载自带默认页逻辑 */ }
+        }
     }
 
     return { init, onTabActivated };
