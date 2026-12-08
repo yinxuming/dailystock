@@ -466,6 +466,8 @@
     var boardVersion = 0;
     /** 已按 ztDate 拉取过的分类日期（避免重复请求） */
     var boardFetchedDate = '';
+    /** 盘中按实时涨停池 reason_type 重建题材的版本号 */
+    var intradayGroupVersion = -1;
     /** 已主动拉完涨停池全部分页的交易日（避免重复请求） */
     var poolPagesKey = '';
     /** 当前交易日涨停池全量行（分页汇总 + 本地缓存源） */
@@ -482,6 +484,21 @@
         var d = new Date(Date.now() + 8 * 3600 * 1000);
         var p = function (n) { return String(n).padStart ? String(n).padStart(2, '0') : ('0' + n).slice(-2); };
         return '' + d.getUTCFullYear() + p(d.getUTCMonth() + 1) + p(d.getUTCDate());
+    }
+
+    /**
+     * 判断指定日期是否处于 A 股交易时段（北京时间 09:15-15:00，周末直接排除）。
+     * TODO72：盘中不能复用涨停池/题材分类的本地缓存，否则会用昨日数据覆盖实时数据。
+     */
+    function isTradingSession(date, bjNow) {
+        var d = new Date((bjNow ? bjNow.getTime() : Date.now()) + 8 * 3600 * 1000);
+        var day = d.getUTCDay();
+        if (day === 0 || day === 6) return false;
+        var p = function (n) { return String(n).padStart ? String(n).padStart(2, '0') : ('0' + n).slice(-2); };
+        var today = '' + d.getUTCFullYear() + p(d.getUTCMonth() + 1) + p(d.getUTCDate());
+        if (String(date || '') !== today) return false;
+        var minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+        return minutes >= 9 * 60 + 15 && minutes < 15 * 60;
     }
 
     /** 涨停题材分类列表 URL（date=YYYYMMDD） */
@@ -522,6 +539,41 @@
             var num = Number(tab.stock_num);
             groups.push({ name: name, num: isFinite(num) && num > 0 ? num : codes.length, codes: codes });
         }
+        return { groups: groups, byCode: byCode };
+    }
+
+    /**
+     * 盘中实时题材分组：直接以当前涨停池行的 reason_type 分组，不读 board_group_data 缓存。
+     * 结构保持与 parseBoardGroup 一致，便于左右表复用同一套渲染逻辑。
+     */
+    function buildGroupsFromPoolRows() {
+        var groups = [];
+        var byCode = Object.create(null);
+        var byName = Object.create(null);
+        for (var i = 0; i < ztCodes.length; i++) {
+            var code = ztCodes[i];
+            var row = ztPoolRows[code] || rowData[code];
+            if (!row) continue;
+            var reasons = String(reasonText(row) || '').split('+')
+                .map(function (s) { return String(s || '').trim(); })
+                .filter(function (s) { return !!s; });
+            if (!reasons.length) reasons = ['其他'];
+            var arr = byCode[code] || (byCode[code] = []);
+            for (var j = 0; j < reasons.length; j++) {
+                var name = reasons[j];
+                var g = byName[name];
+                if (!g) {
+                    g = byName[name] = { name: name, num: 0, codes: [] };
+                    groups.push(g);
+                }
+                if (g.codes.indexOf(code) < 0) {
+                    g.codes.push(code);
+                    g.num++;
+                }
+                if (arr.indexOf(name) < 0) arr.push(name);
+            }
+        }
+        groups.sort(function (a, b) { return b.num - a.num; });
         return { groups: groups, byCode: byCode };
     }
 
@@ -1329,9 +1381,9 @@
             });
         }
 
-        /** 渲染条目：HH:mm:ss【类型】名称；非首列加虚线分隔 */
+        /** 渲染条目：只展示当前高度可容纳的最新数据，最多 3 列，防止横向无限增长 */
         function renderHtml() {
-            var list = rows();
+            var list = rows().slice(0, state.rows * 3);
             var html = '';
             for (var i = 0; i < list.length; i++) {
                 var r = list[i];
@@ -1379,7 +1431,11 @@
         /** 按容器高度估算每列条数并渲染（数据版本/列数变化才重建） */
         function render() {
             if (!state.box) return;
-            state.rows = Math.max(1, Math.floor((state.box.clientHeight || 90) / 22));
+            // 上下各留 10px，行高取实际 line-height（默认 14px），避免底部出现空行/大片留白
+            var first = state.box.querySelector('.zt-warn-item');
+            var rowH = first ? (parseFloat(getComputedStyle(first).lineHeight) || 14) : 14;
+            var available = Math.max(rowH, (state.box.clientHeight || 90) - 20);
+            state.rows = Math.max(1, Math.floor(available / rowH));
             state.box.style.setProperty('--zt-warn-rows', String(state.rows));
             var sig = warningVersion + '|' + state.rows;
             if (sig === state.sig) return;
@@ -1465,6 +1521,8 @@
             if (!date) return;
             // TODO69：board_group_data 当日16点前可能是上一交易日数据，禁止写入本地缓存
             if (prefix === 'zt_cls_board_v2_' && !boardCacheSettled(date)) return;
+            // TODO72：盘中涨停池是实时数据，禁止把未收盘快照写成本地缓存
+            if (prefix === 'zt_cls_pool_' && isTradingSession(date)) return;
             var o = { date: date, at: Date.now() };
             for (var k in data) o[k] = data[k];
             lsSet(prefix + date, JSON.stringify(o));
@@ -1472,6 +1530,8 @@
 
         /** 从本机缓存恢复涨停池全量行（只恢复已确认全部分页的快照；当日缓存 TTL 内有效） */
         function tryRestorePoolCache() {
+            // TODO72：交易时段内一律不读本地涨停池缓存，页面数据只来自实时接口
+            if (isTradingSession(bjToday())) return false;
             var date = ztDate || findCachedDate('zt_cls_pool_') || bjToday();
             if (!ztDate && date && date <= bjToday()) ztDate = date;  // 让分类请求也命中同一交易日
             if (poolCacheTriedKey === date) return false;
@@ -1889,6 +1949,12 @@
                     }
                 }
             }
+            // 盘中实时池行增加/变化时重建题材分组，避免使用上一次的旧分类
+            if (isTradingSession(bjToday()) && intradayGroupVersion !== ztVersion) {
+                boardGroups = buildGroupsFromPoolRows();
+                boardVersion++;
+                intradayGroupVersion = ztVersion;
+            }
             var sig = ztVersion + '|' + boardVersion + '|' + state.theme
                 + '|' + state.sortKey + '|' + state.sortDesc + '|' + (ztDate || '');
             if (sig === state.sig) return;
@@ -1897,10 +1963,22 @@
             state.panel.querySelector('.zt-cls-main').innerHTML = mainHtml();
         }
 
-        /** 主动拉取题材分类（每交易日一次；nativeFetch 不存在时静默跳过） */
+        /** 主动拉取题材分类（盘中直接用实时涨停池原因分组，不读/不写 board_group_data 缓存） */
         function fetchBoardGroup(force) {
-            var date = ztDate || findCachedDate('zt_cls_board_v2_') || bjToday();
-            if (!ztDate && date && date <= bjToday()) ztDate = date;
+            var today = bjToday();
+            var intraday = isTradingSession(today);
+            var date = ztDate || (intraday ? today : findCachedDate('zt_cls_board_v2_')) || today;
+            if (!ztDate && date && date <= today) ztDate = date;
+            // 盘中分组只跟随涨停池行版本重建；重复调用不能递增版本，否则 observer 会死循环
+            if (intraday) {
+                if (!force && boardFetchedDate === today && intradayGroupVersion === ztVersion && boardGroups) return;
+                boardGroups = buildGroupsFromPoolRows();
+                boardVersion++;
+                intradayGroupVersion = ztVersion;
+                boardFetchedDate = today;
+                scheduleZtClassifyRender();
+                return;
+            }
             if (!force && boardFetchedDate === date) return;
             // 先读本机缓存：历史已收盘日长期复用；当日 TTL 内复用，避免重复请求
             var cached = force ? null : cacheRead('zt_cls_board_v2_', date);
@@ -1957,6 +2035,8 @@
             parseBoardGroup: parseBoardGroup, pickCodes: pickCodes, sortRows: sortRows,
             classifyUrl: classifyUrl, summaryImageUrl: summaryImageUrl,
             boardCacheSettled: boardCacheSettled,
+            isTradingSession: isTradingSession,
+            buildGroupsFromPoolRows: buildGroupsFromPoolRows,
             isActive: function () { return state.active; },
             theme: function () { return state.theme; },
             /** 数据到货后强制重建，避免渲染签名未变化留下空面板 */
@@ -2227,7 +2307,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=71';
+        link.href = 'vendor/zt_ui_override.css?v=74';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -2320,6 +2400,8 @@
             classifyUrl: ZtClassify.classifyUrl,
             summaryImageUrl: ZtClassify.summaryImageUrl,
             boardCacheSettled: ZtClassify.boardCacheSettled,
+            isTradingSession: ZtClassify.isTradingSession,
+            buildGroupsFromPoolRows: ZtClassify.buildGroupsFromPoolRows,
             groups: function () { return boardGroups ? boardGroups.groups : []; },
             byCode: function () { return boardGroups ? boardGroups.byCode : null; },
             ztCodes: function () { return ztCodes.slice(); },

@@ -138,6 +138,39 @@ assert('注入后 groups/ztCodes/date 可读',
     C.groups().length === 2 && C.ztCodes().join(',') === '600519,000001' && C.date() === '20261204');
 assert('独立打开时面板未激活（无 DOM）', C.isActive() === false);
 
+// ---------- TODO72 盘中实时分类（不使用昨日缓存） ----------
+assert('交易时段判定：工作日 10:00 / 15:30 / 周末',
+    C.isTradingSession('20261208', new Date(Date.UTC(2026, 11, 8, 2))) === true
+    && C.isTradingSession('20261208', new Date(Date.UTC(2026, 11, 8, 7, 30))) === false
+    && C.isTradingSession('20261206', new Date(Date.UTC(2026, 11, 6, 2))) === false);
+F.injectRows([
+    { code: '600001', name: 'A', reason_type: 'AI+机器人' },
+    { code: '600002', name: 'B', reason_type: 'AI' }
+]);
+C.inject(null, ['600001', '600002'], '20261208');
+const liveGroups = C.buildGroupsFromPoolRows();
+assert('盘中按实时 reason_type 分组（接口优先）',
+    liveGroups.groups.length === 2
+    && liveGroups.groups[0].name === 'AI' && liveGroups.groups[0].num === 2
+    && liveGroups.groups[1].name === '机器人' && liveGroups.groups[1].num === 1
+    && liveGroups.byCode['600001'].join(',') === 'AI,机器人');
+assert('盘中禁用涨停池缓存且按实时池重建题材',
+    CODE.indexOf('if (isTradingSession(bjToday())) return false;') >= 0
+    && CODE.indexOf("prefix === 'zt_cls_pool_' && isTradingSession(date)") >= 0
+    && CODE.indexOf("var intraday = isTradingSession(today);") >= 0
+    && CODE.indexOf('intradayGroupVersion !== ztVersion') >= 0);
+assert('打板预警内容上下各留 10px、按实际行高计算行数',
+    CSS.indexOf('padding: .2rem 10px !important;') >= 0
+    && CODE.indexOf('(state.box.clientHeight || 90) - 20') >= 0
+    && CODE.indexOf('parseFloat(getComputedStyle(first).lineHeight)') >= 0);
+assert('打板预警卡片宽度受控且列数不无限增长',
+    CSS.indexOf('max-width: 100% !important;') >= 0
+    && CSS.indexOf('grid-auto-columns: minmax(0, 1fr) !important;') >= 0
+    && CODE.indexOf('rows().slice(0, state.rows * 3)') >= 0);
+assert('盘中分类按池行版本幂等重建，不触发 observer 死循环',
+    CODE.indexOf('intradayGroupVersion === ztVersion && boardGroups) return;') >= 0
+    && CODE.indexOf('if (!force && boardFetchedDate === today && intradayGroupVersion === ztVersion') >= 0);
+
 // ---------- 打板预警增量合并 ----------
 F.warning.inject([{ code: '600001', type: 1, time: 300, name: 'A' }]);
 F.warning.append([
@@ -170,21 +203,15 @@ assert('卡片标题前三浅红/后三浅绿分层配色',
     ['rgba(239, 68, 68, .24)', 'rgba(248, 113, 113, .18)', 'rgba(252, 165, 165, .13)',
         'rgba(34, 197, 94, .24)', 'rgba(74, 222, 128, .18)', 'rgba(134, 239, 172, .13)']
         .every(function (color) { return CSS.indexOf(color) >= 0; }));
-assert('涨停强度页禁用外部滚动条',
-    CSS.indexOf('html:has(.limtupStrength-wrapper)') >= 0
-    && CSS.indexOf('body:has(.limtupStrength-wrapper) .entance-box') >= 0
-    && CSS.indexOf('height: 100vh !important;') >= 0);
-assert('顶部占位块不被 flex 压缩，避免卡片被裁切',
-    CSS.indexOf('.entance-box > .fix-fill') >= 0 && CSS.indexOf('height: 1.9rem !important;') >= 0);
-assert('列表内层滚动且底部保留 10px 间距',
-    CSS.indexOf('.stcokList-box > .table-wrapper') >= 0
+assert('涨停强度页恢复原站外层滚动，不锁进表格',
+    CSS.indexOf('html:has(.limtupStrength-wrapper)') < 0
+    && CSS.indexOf('height: 100vh !important;') < 0
+    && CSS.indexOf('body:has(.limtupStrength-wrapper) .stcokList-box > .table-wrapper') >= 0
     && CSS.indexOf('body:has(.limtupStrength-wrapper) .zt-cls-panel') >= 0
-    && CSS.indexOf('overflow-y: auto !important;') >= 0
     && CSS.indexOf('margin-bottom: .2rem !important;') >= 0);
-assert('涨停分类左右栏共用单个滚动容器',
-    CSS.indexOf('body:has(.limtupStrength-wrapper) .zt-cls-main') >= 0
-    && CSS.indexOf('body:has(.limtupStrength-wrapper) .zt-cls-side') >= 0
-    && CSS.indexOf('overflow: visible !important;') >= 0);
+assert('涨停聚焦页整体底部预留 20px',
+    CSS.indexOf('.entance-box {') >= 0
+    && CSS.indexOf('padding-bottom: 20px !important;') >= 0);
 
 const PARENT_CSS = fs.readFileSync(path.join(__dirname, '..', 'zt.css'), 'utf8');
 const RENDER_JS = fs.readFileSync(path.join(__dirname, '..', 'zt_render.js'), 'utf8');
