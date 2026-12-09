@@ -290,6 +290,12 @@ html[theme-mode="black"] body {
     overflow: hidden;
 }
 
+/* TODO77/78：炸板池原因列在第 3 个 slide（涨幅后），同款换行样式 */
+.stcokList-box .swiper-container > .swiper-wrapper > .swiper-slide:nth-child(3) .swiper-scroll {
+    white-space: normal;
+    overflow: hidden;
+}
+
 .stcokList-box .select-wrapper-top .tab-box .tab-right .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) .swiper-table-item .swiper-table-text[data-v-efaec0aa],
 .stcokList-box .table-wrapper .tab-item .tab-right .swiper-container > .swiper-wrapper > .swiper-table:nth-child(4) .swiper-table-item .swiper-table-text[data-v-efaec0aa] {
     width: 100% !important;
@@ -446,6 +452,29 @@ body.zt-fenshi-open .zt-mini-strip {
 
 .zt-filter-btn:active {
     background: #fdeaea;
+}
+
+/* ===== TODO76 设置齿轮图标按钮（暗色背景匹配：无底框，颜色随主题灰蓝，hover 提亮） ===== */
+.zt-settings-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: .4rem;
+    height: .36rem;
+    margin-left: .1rem;
+    color: #8fa8c7;
+    cursor: pointer;
+    user-select: none;
+}
+
+.zt-settings-btn:hover {
+    color: #c3d4ea;
+}
+
+.zt-settings-btn svg {
+    width: .3rem;
+    height: .3rem;
+    fill: currentColor;
 }
 
 .zt-filter-mask {

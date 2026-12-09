@@ -38,9 +38,11 @@
         return base + '/proxy?target=' + encodeURIComponent(raw);
     }
 
-    /** 涨停池首屏只请求 15 条，改为接口上限 200，一次拿全避免内层滚动后分页受代理波动影响 */
+    /** 池接口首屏只请求 15 条，统一改为接口上限 200，一次拿全避免内层滚动后分页受代理波动影响。
+     *  TODO76：范围从涨停池扩展到所有 /dataapi/limit_up/ 下带 limit=15 的接口
+     *  （limit_up_pool/open_limit_pool/continuous_limit_pool/lower_limit_pool 等） */
     function boostZtPoolLimit(url) {
-        if (/dataapi\/limit_up\/limit_up_pool/.test(url) && /[?&]limit=15(?:&|$)/.test(url)) {
+        if (/dataapi\/limit_up\//.test(url) && /[?&]limit=15(?:&|$)/.test(url)) {
             return url.replace(/([?&]limit=)15\b/, '$1200');
         }
         return url;
@@ -55,6 +57,11 @@
             // 记录改写后 URL，用于池接口响应捕获（缩小版分时预览数据源）
             var requestUrl = boostZtPoolLimit(String(url || ''));
             xhr.__ztUrl = requestUrl;
+            // TODO78：目标池接口 20s 超时兜底——代理波动挂起时 vendor 的 isLoadFlag 锁
+            // 永不复位导致后续拉数据全部静默短路；超时让 axios 进 catch 复位锁
+            if (/dataapi\/limit_up\//.test(requestUrl)) {
+                try { xhr.timeout = 20000; } catch (e) { /* 不支持时忽略 */ }
+            }
             xhr.addEventListener('load', function () { capturePoolResponse(xhr); });
             arguments[1] = proxify(requestUrl);
             return nativeOpen.apply(xhr, arguments);
@@ -69,8 +76,8 @@
     var nativeFetch = window.fetch;
     if (typeof nativeFetch === 'function') {
         window.fetch = function (input, init) {
-            if (typeof input === 'string') input = proxify(input);
-            else if (input && typeof input.url === 'string') input = new Request(proxify(input.url), input);
+            if (typeof input === 'string') input = proxify(boostZtPoolLimit(input));
+            else if (input && typeof input.url === 'string') input = new Request(proxify(boostZtPoolLimit(input.url)), input);
             return nativeFetch.call(window, input, init);
         };
     }
@@ -142,6 +149,450 @@
             return LatestZTReason.resolve(row && row.code, row && row.reason_type);
         }
         return String((row && row.reason_type) || '').trim();
+    }
+
+    /** TODO70.3：池表格原因列空值兜底——THS 池接口 reason_type 有分片翻转（同一只股有时返回
+     *  有时为空，空时 vendor 渲染 "--"）。按行 code 用 reasonText（接口值优先→LatestZTReason
+     *  共用缓存兜底）填充。
+     *  TODO78 修复：原因列不再用"含+文本"启发式识别——旧启发式存在致命缺陷：涨幅列单元格
+     *  "+7.35%"含+会被误判，且一旦某帧列序错位把原因写入非原因列，含+的原因文本让该列
+     *  plusCount 永久达标（正反馈），向列内所有 "--" 扩散填充（炸板池末停时间列被原因覆盖成
+     *  乱码的根因）。改为按实例列清单精确定位：tabListNameRender.indexOf('9001') →
+     *  slide 索引（slide 0 为分时预览列，其后列顺序与 field 一致）；当前池清单无 9001
+     *  （炸板池/跌停池）直接不填充。加安全守卫：列首非空单元格若为 HH:mm 时间格式则视为
+     *  映射错位，放弃填充（防止任何情况下写错列）。 */
+    /** 北京时间 HH:MM:SS（秒级时间戳；已是 HH:mm:ss 格式则原样返回） */
+    function fmtZtTime(v) {
+        var s = String(v === null || v === undefined ? '' : v).trim();
+        if (!s || s === '--') return '';
+        if (/^\d{2}:\d{2}/.test(s)) return s; // 已是格式化时间
+        var n = Number(s);
+        if (!isFinite(n) || n <= 0) return '';
+        var d = new Date(n * 1000 + 8 * 3600 * 1000); // 北京 = UTC+8
+        var p = function (x) { return ('0' + x).slice(-2); };
+        return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()) + ':' + p(d.getUTCSeconds());
+    }
+
+    /** 定长小数（仿 vendor 逐位补零，与 toFixed 的四舍五入结果一致） */
+    function roundZtN(v, d) {
+        var a = (Math.round(v * Math.pow(10, d)) / Math.pow(10, d)).toString();
+        if (a.indexOf('.') < 0) a += '.';
+        for (var z = 0; z < d; z++) a += '0';
+        return a.substr(0, a.indexOf('.') + d + 1);
+    }
+
+    /** 金额自适应格式（仿 vendor Zt.c：万/亿/万亿 动态单位与精度，不带"元"后缀） */
+    function fmtZtAmount(v) {
+        if (v === null || v === undefined || v === '') return '--';
+        var num = Number(v);
+        if (!isFinite(num)) return '--';
+        var neg = num < 0 ? '-' : '';
+        var x = Math.abs(num);
+        var val, unit;
+        if (x / 1e4 < 1) { val = x; unit = ''; }
+        else if (x / 1e8 < 1) { val = x / 1e4; unit = '万'; }
+        else if (x / 1e12 < 1) { val = x / 1e8; unit = '亿'; }
+        else { val = x / 1e12; unit = '万亿'; }
+        var text;
+        if (unit === '万亿') text = roundZtN(val, 2);
+        else if (unit === '亿' || unit === '万') {
+            text = val < 10 ? roundZtN(val, 3) : val < 100 ? roundZtN(val, 2) : val < 1000 ? roundZtN(val, 1) : roundZtN(val, 0);
+        } else text = roundZtN(val, 2);
+        return neg + text + unit;
+    }
+
+    /** TODO78：炸板池/连板池三列（涨停原因/首次涨停时间/最后涨停时间）渲染接管。
+     *  背景：切池过渡帧后 vendor 渲染偶发错位（首停列显示原因文本等，间歇性，
+     *  vendor 数据与模板均正确、错位机制无法从外部稳定复现），且 vendor patch 遇相同
+     *  vnode 文本会跳过更新导致错误残留。
+     *  方案：每帧按 rowData 缓存（capturePoolResponse 捕获的池接口行）强制覆写三列文本
+     *  ——列位置由 POOL_BASE_FIELDS 基线（适配器硬重置、恒定不变）推算，vendor 渲染正确时
+     *  覆写值与其同源一致（无感），错乱帧残留一帧内被纠正；rowData 缺行时跳过不覆盖。
+     *  三列字段：9001→reason_type（缓存兜底）、330323→first_limit_up_time、
+     *  330324→last_limit_up_time（秒级时间戳，北京时间格式化）。 */
+    /** TODO78 接管字段映射：field ID → rowData 行数据键。值类型分五类：
+     *  reason_type=原因（缓存兜底）；时间列=秒级时间戳（fmtZtTime 格式化）；
+     *  48 涨速/1968584 换手率=百分数值（toFixed(2)+%）；9003 封板率=×100 再 2 位+%；
+     *  3475914 流通市值/19 成交额=亿格式自适应（fmtAmount，仿 vendor Zt.c）；
+     *  10 最新价=数值（toFixed(2)）；9002 开板=文本直出。
+     *  缺失/null 值统一显示 '--'（纠正其他池过渡帧残留的旧值）。
+     *  注：接管列显示值跟随 rowData（池接口 5 秒轮询节奏），略滞后于 vendor 行情轮询
+     *  但保证不被过渡帧残留污染。330329（几天几板）不接管：接口行只有 high_days_value
+     *  数字编码，vendor 自行渲染中文串，接管反而会写坏。 */
+    var RENDER_TAKEOVER_FIELDS = {
+        '9001': 'reason_type',
+        '330323': 'first_limit_up_time',
+        '330324': 'last_limit_up_time',
+        '330333': 'first_limit_down_time',
+        '330334': 'last_limit_down_time',
+        '9002': 'open_num',
+        '48': 'rise_rate',
+        '10': 'latest',
+        '1968584': 'turnover_rate',
+        '3475914': 'currency_value',
+        '19': 'turnover',
+        '9003': 'limit_up_suc_rate'
+    };
+
+    function syncPoolRenderedColumns() {
+        // 当前激活池（自建栏 .on 状态为 UI 真相）；仅接管定义了基线的池
+        var activeTab = document.querySelector('.zt-cls-tabs .zt-cls-tab.on');
+        var activeIdx = activeTab ? (parseInt(activeTab.getAttribute('data-i'), 10) || 0) : 0;
+        var pool = TAB_VALUES[activeIdx] || '';
+        var base = POOL_BASE_FIELDS[pool];
+        if (!base) return;
+        var tl = document.querySelector('.stcokList-box .table-wrapper .tab-item .tab-left');
+        var wrap = document.querySelector('.stcokList-box .table-wrapper .tab-item .tab-right .swiper-container > .swiper-wrapper');
+        if (!tl || !wrap) return;
+        var rows = tl.children;
+        if (!rows.length) return;
+        // 诊断摘要（10 秒一次）：接管是否在跑、DOM 结构是否对齐
+        dbg('sync ' + pool + ' rows=' + rows.length + ' slides=' + wrap.children.length
+            + ' base=' + base.join(','));
+        // 行 code 一次遍历缓存（避免每 cell 重复 querySelector）
+        var codes = [];
+        for (var ci = 0; ci < rows.length; ci++) {
+            var codeEl = rows[ci].querySelector('.tab-left-code');
+            codes.push(normCode(codeEl && codeEl.textContent));
+        }
+        // 需要接管的列：基线索引 → slide（slide 0 为常驻分时预览列）
+        for (var b = 0; b < base.length; b++) {
+            var key = RENDER_TAKEOVER_FIELDS[base[b]];
+            if (!key) continue;
+            var col = wrap.children[b + 1];
+            if (!col || !col.children || col.children.length !== rows.length) continue; // 渐进帧跳过
+            for (var k = 0; k < col.children.length; k++) {
+                var cell = col.children[k];
+                if (!cell.querySelector) continue;
+                var target = cell.querySelector('.swiper-table-text');
+                if (!target) continue;
+                var code = codes[k];
+                if (!code) continue;
+                var row = rowData[code];
+                if (!row) continue; // 无缓存数据：保留 vendor 原渲染
+                var text;
+                if (key === 'reason_type') {
+                    // 原因：接口值优先，null/缺失用 LatestZTReason 共用缓存兜底，仍无则 '--'
+                    text = reasonText({ code: code, reason_type: row.reason_type }) || '--';
+                } else if (key === 'open_num') {
+                    // 开板次数：整数直出
+                    text = (row.open_num === null || row.open_num === undefined || row.open_num === '') ? '--' : String(row.open_num);
+                } else if (key === 'rise_rate' || key === 'turnover_rate') {
+                    // 涨速/换手率：百分数值，与 vendor isHasPrcent 格式一致（2 位小数+%）
+                    var rv = row[key];
+                    if (rv === null || rv === undefined || rv === '') {
+                        // 涨速缺失写 '--'（纠正过渡帧残留）；换手率缺失跳过保留 vendor 渲染
+                        //（vendor 渲染有值，接管错写 '--' 反而变差——v112 实测）
+                        if (key === 'rise_rate') text = '--';
+                        else { dbg('takeover miss ' + pool + ' ' + code + ' ' + key); continue; }
+                    } else {
+                        text = Number(rv).toFixed(2) + '%';
+                    }
+                } else if (key === 'limit_up_suc_rate') {
+                    // 9003 近一年封板率：vendor 特例 ×100 再 2 位+%
+                    var sv = row.limit_up_suc_rate;
+                    text = (sv === null || sv === undefined || sv === '') ? '--' : (Number(sv) * 100).toFixed(2) + '%';
+                } else if (key === 'currency_value' || key === 'turnover') {
+                    // 流通市值/成交金额：亿格式自适应（仿 vendor Zt.c）；缺失跳过保留 vendor 渲染
+                    var av = row[key];
+                    if (av === null || av === undefined || av === '') {
+                        dbg('takeover miss ' + pool + ' ' + code + ' ' + key);
+                        continue;
+                    }
+                    text = fmtZtAmount(av);
+                } else if (key === 'latest') {
+                    // 最新价：数值 2 位小数
+                    var lv = row.latest;
+                    text = (lv === null || lv === undefined || lv === '') ? '--' : Number(lv).toFixed(2);
+                } else {
+                    // 时间列：秒级时间戳 → 北京时间 HH:MM:SS；缺失显示 '--'（纠正过渡帧残留）
+                    text = fmtZtTime(row[key]) || '--';
+                }
+                // 幂等覆写：值相同不写（减少无谓 DOM 变更）；错乱残留一帧内被纠正
+                if ((target.textContent || '').trim() === text) continue;
+                target.textContent = text;
+            }
+        }
+    }
+
+    /** TODO78：池列表清单守卫——渲染后清单若偏离基线（vendor 列设置保存/localStorage 缓存/
+     *  服务端配置回拉等路径会在 initSort 之后覆盖清单，导致注入列丢失，如炸板池原因列消失），
+     *  重置为基线并强制重拉数据。带 2 秒防抖防渲染循环反复重拉。 */
+    var POOL_LIST_GUARD_AT = 0;
+
+    /** TODO78：递归收集全部持有清单的实例（表格数据实例 + 列头 swiper 独立实例——两者
+     *  清单不同步时表现为列头与数据错位，如"涨停原因"列头下显示首停时间） */
+    function getAllListInstances() {
+        var found = [];
+        var root = document.querySelector('.stcokList-box');
+        var vm = root && root.__vue__;
+        if (!vm) return found;
+        (function walk(node) {
+            if (!node) return;
+            if (Array.isArray(node.tabListNameRender)) found.push(node);
+            var children = node.$children || [];
+            for (var i = 0; i < children.length; i++) walk(children[i]);
+        })(vm);
+        return found;
+    }
+
+    /** TODO78：把实例清单重置为当前池基线（列头实例无 getTableInitData，仅改清单——
+     *  Vue 响应式自动重渲列头；数据实例重拉保证 field 与清单一致） */
+    function resetListToBase(inst, pool) {
+        var base = POOL_BASE_FIELDS[pool];
+        if (!base) return false;
+        if (!Array.isArray(inst.tabListNameRender) || inst.tabListNameRender.join(',') === base.join(',')) return false;
+        try {
+            inst.tabListName = base.slice();
+            inst.tabListNameRender = base.slice();
+        } catch (e) { return false; }
+        return true;
+    }
+
+    /** TODO78：斩断污染源——劫持实例 getUserList。vendor 每次 getUserList 都会把
+     *  localStorage/服务端保存的列配置落地到清单（历史污染版，炸板池在早期版本曾注入
+     *  330324 被持久化），initSort 前置重置后仍可能被后续路径再覆盖。此处在其完成后
+     *  校验：偏离基线即重置（拉锯时守卫总能赢回一帧）。幂等安装。 */
+    function hookUserList(inst) {
+        if (!inst || inst.__ztUserListHooked) return;
+        if (typeof inst.getUserList !== 'function') return;
+        var origGet = inst.getUserList;
+        inst.getUserList = function () {
+            var p = origGet.apply(this, arguments);
+            if (p && typeof p.then === 'function') {
+                p.then(function () {
+                    var pool = inst.nowType;
+                    if (!POOL_BASE_FIELDS[pool]) return;
+                    // 落地清单偏离基线 → 纠正（field 已按 initSort 重置后的基线组装，响应列序一致）
+                    if (Array.isArray(inst.tabListNameRender)
+                        && inst.tabListNameRender.join(',') !== POOL_BASE_FIELDS[pool].join(',')) {
+                        dbg('hook correct ' + pool + ' polluted=' + inst.tabListNameRender.join(','));
+                        inst.tabListName = POOL_BASE_FIELDS[pool].slice();
+                        inst.tabListNameRender = POOL_BASE_FIELDS[pool].slice();
+                    }
+                }, function () { /* 拉取失败忽略 */ });
+            }
+            return p;
+        };
+        inst.__ztUserListHooked = true;
+    }
+
+    /** TODO78：清除 localStorage 中的池列配置污染缓存（vendor getUserList 优先读本地缓存，
+     *  历史污染版清单会直接落地跳过服务端）。启动后一次性执行。 */
+    var POOL_LS_CLEANED = false;
+
+    function cleanPoolListCache() {
+        if (POOL_LS_CLEANED) return;
+        POOL_LS_CLEANED = true;
+        try {
+            Object.keys(POOL_BASE_FIELDS).forEach(function (k) { localStorage.removeItem(k); });
+        } catch (e) { /* 无 localStorage 环境忽略 */ }
+    }
+
+    function ensurePoolBaseList() {
+        cleanPoolListCache();
+        if (Date.now() - POOL_LIST_GUARD_AT < 2000) return; // 防抖
+        var activeTab = document.querySelector('.zt-cls-tabs .zt-cls-tab.on');
+        var activeIdx = activeTab ? (parseInt(activeTab.getAttribute('data-i'), 10) || 0) : 0;
+        var pool = TAB_VALUES[activeIdx] || '';
+        var base = POOL_BASE_FIELDS[pool];
+        if (!base) return;
+        // 全部清单实例（数据+列头）：劫持 getUserList（幂等）+ 偏离基线即重置
+        var targets = getAllListInstances();
+        for (var i = 0; i < targets.length; i++) {
+            var t = targets[i];
+            if (!t || t.nowType !== pool) continue;
+            hookUserList(t);
+            if (!resetListToBase(t, pool)) continue;
+            dbg('guard reset ' + pool + ' cur=' + t.tabListNameRender.join(',') + ' -> base=' + base.join(','));
+            POOL_LIST_GUARD_AT = Date.now();
+            if (typeof t.getTableInitData === 'function') {
+                try {
+                    resetPoolLoadLock(t);
+                    t.getTableInitData();
+                } catch (e) { /* 重拉失败保持现状 */ }
+            }
+            return; // 一帧只处理一个实例
+        }
+    }
+
+    /** TODO78：跌停池原因列列头显示"跌停原因"（vendor tabListObj['9001'].value 固定为
+     *  "涨停原因"，在跌停池语境有歧义）。MutationObserver 循环内幂等覆写：跌停池激活时把
+     *  文本为"涨停原因"的列头改为"跌停原因"，切回其他池改回"涨停原因"（vendor patch 若
+     *  恢复原文，下一帧自动再改）。 */
+    function ensureReasonHeaderName() {
+        var activeTab = document.querySelector('.zt-cls-tabs .zt-cls-tab.on');
+        var activeIdx = activeTab ? (parseInt(activeTab.getAttribute('data-i'), 10) || 0) : 0;
+        var pool = TAB_VALUES[activeIdx] || '';
+        var want = pool === 'lower_limit_pool' ? '跌停原因' : '涨停原因';
+        var heads = document.querySelectorAll('.stcokList-box .swiper-table-item');
+        Array.prototype.forEach.call(heads, function (el) {
+            var cur = (el.textContent || '').trim();
+            if (cur === want || (cur !== '涨停原因' && cur !== '跌停原因')) return;
+            var textEl = el.querySelector('.swiper-table-text') || el;
+            if ((textEl.textContent || '').trim() === want) return;
+            textEl.textContent = want;
+        });
+    }
+
+
+    /** 涨停强度池 tab 类型值：ZtClassify 与 TODO74 刷新共用（原声明在 ZtClassify 内，
+     *  TODO74 修复：外层 triggerDataRefresh 引用闭包内变量会 ReferenceError 且被 try/catch 吞掉，
+     *  导致刷新触发后实际不执行任何动作） */
+    var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];
+
+    // ===== TODO74：盘中定时刷新 =====
+    // 目标：停留在涨停聚焦页面（涨停强度 / 最强风口 / 连板天梯）且处于当前交易日盘中时，
+    // 页面数据（列表、涨停强度卡片等）按一定节奏自动更新。
+    // TODO75 策略（三条件同时满足才刷新，最大程度减少不必要请求）：
+    //   页面可见 + 涨停聚焦触发数据变化（打板预警变化，后台也检测记录）+ 定时间隔满足。
+    //   - 间隔从"数据变化"开始计时（不是从上次刷新固定计时）；有新变化未刷新时不重置计时；
+    //   - 页面不可见时不刷新：变化照常记录，切回可见且间隔已满足时补刷 1 次；
+    //     若不可见期间无新变化，切回可见也不会刷新；
+    //   - 无变化不刷新（TODO74 的固定兜底刷新已按新需求移除）。
+    // 刷新间隔由设置弹窗控制（TODO75：筛选按钮旁"设置"入口）：默认开启、0=预警变化实时刷新
+    //（沿用页面各自节流）；N 秒=距上次刷新最小 N 秒。
+
+    /** 涨停强度池页默认最小刷新间隔（设置间隔为 0 时沿用；切池重拉无闪烁，可较密） */
+    var REFRESH_POOL_GAP = 8000;
+    /** 最强风口 / 连板天梯默认最小刷新间隔（需切走再切回重建组件，有闪烁，间隔放大） */
+    var REFRESH_OTHER_GAP = 120000;
+    /** 信号检查循环周期 */
+    var REFRESH_CHECK_MS = 10000;
+    /** TODO75 设置存储 key：{refreshEnabled:0|1, intervalSec:数字} */
+    var REFRESH_SETTINGS_KEY = 'zt_focus_settings_v1';
+
+    var lastWarnSig = '';
+    var lastWarnChangeAt = 0;       // 最近一次数据变化时间（0=尚未检测到变化）
+    var lastConsumedChangeAt = 0;   // 最近一次已消费（已触发刷新）的变化时间
+    var lastRefreshAt = 0;
+
+    /** 读取设置（每轮循环读取，解析失败/缺省回退：开启 + 30 秒最小间隔） */
+    function getRefreshSettings() {
+        var def = { refreshEnabled: 1, intervalSec: 30 };
+        try {
+            var raw = localStorage.getItem(REFRESH_SETTINGS_KEY);
+            if (!raw) return def;
+            var parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return def;
+            return {
+                refreshEnabled: parsed.refreshEnabled === 0 ? 0 : 1,
+                intervalSec: (parseInt(parsed.intervalSec, 10) || 0)
+            };
+        } catch (e) { return def; }
+    }
+
+    /** 北京当前 HH:mm（UTC+8 显式换算） */
+    function bjHHmm() {
+        var d = new Date(Date.now() + 8 * 3600 * 1000);
+        var p = function (n) { return String(n).padStart ? String(n).padStart(2, '0') : ('0' + n).slice(-2); };
+        return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+    }
+
+    /** TODO74 刷新窗口：ztDate 为北京今天且北京时间 09:15-15:05（收盘后 5 分钟数据源仍在
+     *  补数，需求窗口放宽到 15:05；周末排除）。收盘数据完整落盘后不再刷新。 */
+    function inRefreshWindow() {
+        var d = new Date(Date.now() + 8 * 3600 * 1000);
+        var day = d.getUTCDay();
+        if (day === 0 || day === 6) return false;
+        var p = function (n) { return String(n).padStart ? String(n).padStart(2, '0') : ('0' + n).slice(-2); };
+        var today = '' + d.getUTCFullYear() + p(d.getUTCMonth() + 1) + p(d.getUTCDate());
+        if (String(ztDate || '') !== today) return false;
+        var minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+        return minutes >= 9 * 60 + 15 && minutes < 15 * 60 + 5;
+    }
+
+    /** 是否允许自动刷新：页面前台可见 + 刷新窗口内（当前交易日盘中至收盘后 5 分钟）。
+     *  切到非当前交易日（收盘数据已完整落盘）时不刷新。 */
+    function canAutoRefresh() {
+        try {
+            if (document.visibilityState !== 'visible') return false;
+            if (!inRefreshWindow()) return false;
+            return true;
+        } catch (e) { return false; }
+    }
+
+    /** 打板预警数据签名是否变化（vendor 5 秒轮询驱动；后台也持续检测并记录变化时间，
+     *  页面切回可见时据此判断是否有待消费的新变化） */
+    function checkWarnSignal() {
+        var box = document.querySelector('.boardWran-box .board-message');
+        var sig = box ? String(box.textContent || '').slice(0, 300) : '';
+        if (sig !== lastWarnSig) {
+            lastWarnSig = sig;
+            lastWarnChangeAt = Date.now();
+            return true;
+        }
+        return false;
+    }
+
+    /** 执行一次数据刷新（TODO75 方案 B 简化）：
+     *  - 涨停强度页：仅当前选中涨停池 tab 时刷新——直接调 vendor 实例 getTableInitData()
+     *    重拉当前池数据（无 tab 切换/无跳页/无闪烁）；非涨停池 tab 不要求实时刷新；
+     *  - 最强风口 / 连板天梯页：顶部大 tab 切走再切回强制组件重建重拉
+     *    （vendor 路由同路径不导航，必须两跳；切换有闪烁）。 */
+    function triggerDataRefresh() {
+        var hash = String(location.hash || '');
+        if (hash.indexOf('/limtupStrength') >= 0) {
+            var targets = findSortTargets();
+            for (var i = 0; i < targets.length; i++) {
+                if (targets[i] && targets[i].nowType === 'limit_up_pool'
+                        && typeof targets[i].getTableInitData === 'function') {
+                    resetPoolLoadLock(targets[i]);
+                    targets[i].getTableInitData();
+                    return;
+                }
+            }
+            return; // 当前不是涨停池 tab（或实例未就绪）：不刷新
+        }
+        var items = document.querySelectorAll('.tab-bar .tab-item');
+        if (!items.length || items.length < 2) return;
+        var curIdx = hash.indexOf('/bestTureye') >= 0 ? 1 : (hash.indexOf('/linkBoardLadder') >= 0 ? 2 : 0);
+        var other = (curIdx + 1) % items.length;
+        if (other === curIdx) return;
+        if (items[other] && typeof items[other].click === 'function') items[other].click();
+        setTimeout(function () {
+            if (items[curIdx] && typeof items[curIdx].click === 'function') items[curIdx].click();
+        }, 400);
+    }
+
+    /** 主判定：满足三条件（页面可见 + 有未消费的数据变化 + 距上次刷新间隔达标）时消费并刷新。
+     *  intervalSec=0 沿用页面各自默认节流；N>0 统一为最小 N 秒。
+     *  由 10s 循环与 visibilitychange（切回可见立即补判）共同调用。 */
+    function consumeSignalIfDue() {
+        var settings = getRefreshSettings();
+        if (!settings.refreshEnabled) return;
+        if (!canAutoRefresh()) return;
+        if (lastWarnChangeAt <= lastConsumedChangeAt) return; // 没有未消费的新变化：不刷新
+        var minGap = settings.intervalSec > 0
+            ? settings.intervalSec * 1000
+            : (String(location.hash || '').indexOf('/limtupStrength') >= 0
+                ? REFRESH_POOL_GAP : REFRESH_OTHER_GAP);
+        if (lastWarnChangeAt - lastRefreshAt < minGap) return; // 变化开始计时的间隔未满足
+        lastConsumedChangeAt = lastWarnChangeAt;
+        lastRefreshAt = Date.now();
+        triggerDataRefresh();
+    }
+
+    // 主循环：后台也持续检测预警变化（记录时间供可见后补判）；可见时按三条件消费刷新。
+    // document.__ztDataRefresher 防重入（热更新/重复注入时只挂一个循环）。
+    if (!document.__ztDataRefresher) {
+        document.__ztDataRefresher = setInterval(function () {
+            try {
+                checkWarnSignal();
+                consumeSignalIfDue();
+            } catch (e) { /* 刷新失败不影响主流程 */ }
+        }, REFRESH_CHECK_MS);
+        // 页面切回可见时立即补判一次（存在未消费变化且间隔已满足 → 补刷 1 次）
+        if (typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', function () {
+                try {
+                    if (document.visibilityState === 'visible') {
+                        checkWarnSignal();
+                        consumeSignalIfDue();
+                    }
+                } catch (e) { /* 忽略 */ }
+            });
+        }
     }
 
     /** 拦截池接口响应：抓取 code→time_preview(9004)/change_rate + TODO53 全字段行缓存 */
@@ -1468,7 +1919,7 @@
         var TAB_LABELS = ['涨停池', '涨停分类', '冲刺涨停', '连板池', '炸板池', '跌停池'];
         // 原站池类型值：直接调用 TabPanel.handleTabClick(value)，避免隐藏 DOM 后模拟点击失效
         // 涨停分类无原站池类型（空串），其余按下标与原站 tabList 对应
-        var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];
+        // TODO74：声明提升到适配器外层作用域，供 ZtClassify 与盘中定时刷新 triggerDataRefresh 共用
         var CACHE_TTL = 10 * 60 * 1000;              // 当日缓存有效期 10 分钟
         var state = { tab: null, bar: null, panel: null, header: null, table: null,
             active: false, theme: '__all__', sortKey: 'last', sortDesc: false, sig: '' };
@@ -1801,6 +2252,9 @@
                     if (!t || t === bar) return;
                     var idx = Number(t.getAttribute('data-i')) || 0;
                     bar.__ztUserInteracted = true;   // 用户已手动选择，默认页切换不再覆盖
+                    // TODO75：再次点击当前选中池 tab = 手动刷新该池列表
+                    //（vendor handleTabClick 对同池调用不重拉数据，这里直接调实例重拉）
+                    if (idx !== 1 && refreshPoolTabIfCurrent(TAB_VALUES[idx])) return;
                     if (idx === 1) { activate(); return; }
                     deactivate();
                     switchOriginalTab(idx);
@@ -2037,6 +2491,8 @@
             boardCacheSettled: boardCacheSettled,
             isTradingSession: isTradingSession,
             buildGroupsFromPoolRows: buildGroupsFromPoolRows,
+            /** TODO74：盘中定时刷新复用——按池索引重拉原站池数据（同池重拉也无闪烁） */
+            switchOriginalTab: switchOriginalTab,
             isActive: function () { return state.active; },
             theme: function () { return state.theme; },
             /** 数据到货后强制重建，避免渲染签名未变化留下空面板 */
@@ -2199,6 +2655,253 @@
         }, { passive: true });
     }
 
+    // ===== TODO76/77：池列表定制（实例覆盖 initSort，时机精确） =====
+    // TODO76：炸板池（open_limit_pool）默认排序 order_field 由 199112（涨幅）改为 330324（最后涨停
+    // 时间降序）；服务端列配置曾被旧版注入污染含 330324，需剔除恢复；涨幅列头不显示排序红标。
+    // TODO77：新增列——连板池（continuous_limit_pool）加涨停原因(9001)/首次涨停时间(330323)/
+    // 最后涨停时间(330324)/开板次数(9002)，默认保持原有几天几板(330329)排序；炸板池加
+    // 首次涨停时间(330323)/最后涨停时间(330324)（开板次数 9002 原站已有）。列显示顺序与样式
+    // 参考涨停池（时间列为 isBig 大字样式，样式由 vendor tabListObj 定义自动继承）。
+    // 实现：实例覆盖 vendor initSort（findSortTargets 定位实例后一次性覆盖，拦住所有调用点）。
+    // vendor 调用时序为"拉配置 → tabListName 赋值 → initSort() → 组装请求参数"，覆盖体恰好在
+    // 配置赋值之后、请求组装之前执行：列注入/剔除后 field 参数自然干净，列与数据对齐一致；
+    // 排序状态改写（请求参数用 nowOrderField/nowOrdeType，表头箭头渲染用 nowSortIndex/sort）。
+    // 用户主动点击列头排序走 handleSort，不受覆盖影响（仅 initSort 默认态被改）。
+
+    /** 炸板池默认排序字段：最后涨停时间（last_limit_up_time）；vendor 原默认：涨幅 199112 */
+    var OPEN_POOL_SORT_FIELD = '330324';
+    /** TODO77 连板池/炸板池注入列已合并进 POOL_BASE_FIELDS 基线常量（TODO78 硬重置方案）。
+     *  TODO78 两池列清单期望基线 = 原站默认 field + 注入列。
+     *  背景：vendor 会把列清单自动保存到服务端并跨次拉回，且存在串池污染迹象
+     *  （连板池清单结构出现在炸板池渲染中）。逐字段剔除无法穷举污染形态，
+     *  initSort 覆盖体（配置赋值后、渲染与请求组装前）直接硬重置为基线，对污染完全免疫；
+     *  本页列布局由定制全量定义，覆盖服务端自定义列配置可接受。 */
+    var POOL_BASE_FIELDS = {
+        // 涨停池：原站原生 field 顺序（统一接管后列位置恒定，原因/时间列渲染免疫错位）
+        limit_up_pool: ['199112', '10', '9001', '330323', '330324', '330325', '9002', '330329', '133971', '133970', '1968584', '3475914', '9003'],
+        // 炸板池：显示顺序同涨停池（涨幅,最新,原因,首停,末停,开板次数,...）。
+        // 注意必须含 '10'（最新列）：zt_ui_override.css 用 nth-child(3) 隐藏"最新"列
+        // （最新价已由 appendPriceSubText 改写为涨幅下方小字），若炸板池缺 10 列，
+        // 该规则会错位命中"涨停原因"列将其隐藏（v111 诊断日志+截图定位）。
+        open_limit_pool: ['199112', '10', '9001', '330323', '330324', '9002', '48', '1968584', '19', '3475914', '9003'],
+        continuous_limit_pool: ['199112', '10', '9001', '330323', '330324', '9002', '330329', '330325', '133971', '133970', '1968584', '3475914', '3541450'],
+        // TODO78 扩展：冲刺涨停/跌停池统一处理（原因列顺序同涨停池=插在"最新"列后；
+        // 跌停池 330333/330334=首/末跌停时间，vendor 原生即有）
+        limit_up: ['199112', '10', '9001', '48', '1968584', '19', '3475914', '9003'],
+        lower_limit_pool: ['199112', '10', '9001', '330333', '330334', '1968584', '3475914']
+    };
+
+    /** 递归定位持有排序/列状态的实例（vendor 排序逻辑不在 TabPanel 原型链上，沿 $children 树找） */
+    function findSortTargets() {
+        var found = [];
+        var roots = [];
+        var box = document.querySelector('.stcokList-box');
+        if (box && box.__vue__) roots.push(box.__vue__);
+        var wrapper = document.querySelector('.stcokList-box .select-wrapper-top .tab-panel-wrapper');
+        var pvm = wrapper && wrapper.closest('[data-v-33461d16]');
+        if (pvm && pvm.__vue__ && roots.indexOf(pvm.__vue__) < 0) roots.push(pvm.__vue__);
+        var seen = [];
+        function walk(obj, depth) {
+            if (!obj || depth > 6) return;
+            for (var i = 0; i < seen.length; i++) { if (seen[i] === obj) return; }
+            seen.push(obj);
+            if (typeof obj.initSort === 'function' && typeof obj.nowType === 'string') found.push(obj);
+            var kids = obj.$children;
+            if (kids && kids.length) {
+                for (var k = 0; k < kids.length; k++) walk(kids[k], depth + 1);
+            }
+        }
+        for (var r = 0; r < roots.length; r++) walk(roots[r], 0);
+        return found;
+    }
+
+    /** TODO78 修复：vendor nowChangeList 初始值为字符串 ""（data 定义 t.nowChangeList=""），
+     *  正常用户操作（点大 tab 切换/选日期/勾选筛选）才会把它置为对象 {date,filter,brush,today,
+     *  preDate,stat}。本页原站池 tab 栏被隐藏，用户/自动刷新走适配器自建栏 → switchOriginalTab
+     *  路径，绕过了上述初始化 → vendor 交易状态轮询 getDateAfterInit 对字符串写 .stat 抛
+     *  "Cannot create property 'stat' on string ''" → 刷数据链（getBrushStatInterval/getDate）
+     *  中断，切池渲染半途而废（DOM 残留其他池内容、列头点击失效）。这里在实例就绪时把
+     *  字符串态 patch 为规范对象（字段参考 vendor changeTopIndex 的初始化结构），幂等。 */
+    function patchNowChangeList(t) {
+        try {
+            if (typeof t.nowChangeList !== 'string') return;
+            t.nowChangeList = {
+                date: t.nowDate || '',
+                today: t.todayDate || '',
+                preDate: t.preDate || '',
+                filter: '',
+                brush: !!t.brush,
+                stat: t.myStat || ''
+            };
+        } catch (e) { /* patch 失败不影响主流程 */ }
+    }
+
+    /** 池列表定制入口（幂等）：实例覆盖 initSort。
+     *  覆盖体在原逻辑后执行：按池硬重置列清单为期望基线并修正默认排序与表头箭头索引。 */
+    function ensureOpenPoolSort() {
+        var targets = findSortTargets();
+        for (var i = 0; i < targets.length; i++) {
+            var t = targets[i];
+            if (!t || t.__ztOpenPoolSortWrapped) continue;
+            t.__ztOpenPoolSortWrapped = true;
+            patchNowChangeList(t);
+            var origInitSort = t.initSort;
+            t.initSort = function () {
+                // 前置：硬重置列清单为期望基线（对服务端配置污染免疫），vendor initSort
+                // 基于干净清单设置默认排序与箭头索引
+                try {
+                    if (Array.isArray(this.tabListName) && this.tabListName.length) {
+                        var base = POOL_BASE_FIELDS[this.nowType];
+                        if (base) {
+                            this.tabListName = base.slice();
+                            this.tabListNameRender = base.slice();
+                        }
+                    }
+                } catch (e) { /* 重置失败不影响 vendor 原逻辑 */ }
+                var ret = origInitSort.apply(this, arguments);
+                // 后置：仅改写定制排序状态（vendor initSort 已按基线设置好默认态）
+                try {
+                    if (this.nowType === 'open_limit_pool') {
+                        // 炸板池默认排序：最后涨停时间降序；红标显示在最后涨停时间列（与涨停池一致）
+                        this.sort = 'down';
+                        this.nowOrderField = OPEN_POOL_SORT_FIELD;
+                        this.nowOrdeType = '0';
+                        this.nowSortIndex = this.tabListName.indexOf(OPEN_POOL_SORT_FIELD);
+                    } else if (this.nowType === 'continuous_limit_pool') {
+                        // 连板池排序保持 vendor 默认（几天几板 330329 降序）；重算箭头索引
+                        this.nowSortIndex = this.tabListName.indexOf('330329');
+                    }
+                } catch (e) { /* 状态修正失败不影响 vendor 原逻辑 */ }
+                return ret;
+            };
+        }
+    }
+
+    /** TODO78 修复：vendor 拉数据锁 isLoadFlag（true=空闲）在请求挂起（代理波动无响应）时
+     *  永不复位 → 切池/手动刷新/vendor 盘中轮询全部静默短路（第二次切池不渲染、刷新无请求
+     *  的根因）。触发拉取前强制复位该锁与 isLoading，保证重拉一定发出。 */
+    function resetPoolLoadLock(t) {
+        try {
+            t.isLoadFlag = true;
+            t.isLoading = false;
+        } catch (e) { /* 锁字段不存在时忽略 */ }
+    }
+
+    /** TODO75：手动刷新当前池——点击当前选中池 tab 时触发（vendor 同池调用不重拉数据）。
+     *  @param poolValue 池类型值（TAB_VALUES 之一）；与当前实例 nowType 一致才重拉
+     *  @returns 是否命中当前池并已触发重拉 */
+    function refreshPoolTabIfCurrent(poolValue) {
+        if (!poolValue) return false;
+        var targets = findSortTargets();
+        for (var i = 0; i < targets.length; i++) {
+            var t = targets[i];
+            if (t && t.nowType === poolValue && typeof t.getTableInitData === 'function') {
+                try {
+                    resetPoolLoadLock(t);
+                    t.getTableInitData();
+                } catch (e) { /* 重拉失败保持现状 */ }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ===== TODO75：涨停聚焦设置弹窗（定时刷新开关 + 间隔秒数） =====
+    // 入口在筛选按钮旁；存储 zt_focus_settings_v1 = {refreshEnabled:0|1, intervalSec:数字}。
+    // 间隔语义：0=预警数据变化触发实时刷新（沿用页面各自节流）；N 秒=距上次刷新最小 N 秒。
+
+    /** 设置弹窗 HTML（复用筛选弹窗遮罩/对话框样式类） */
+    var SETTINGS_DIALOG_HTML = '<div class="zt-fd-head">涨停聚焦设置<span class="zt-fd-x" title="取消">×</span></div>'
+        + '<div class="zt-pf-row"><span class="zt-pf-label">交易时间定时刷新</span>'
+        + '<label class="zt-pf-ck"><input type="radio" name="zt-ref-en" value="1">开启</label>'
+        + '<label class="zt-pf-ck"><input type="radio" name="zt-ref-en" value="0">关闭</label></div>'
+        + '<div class="zt-pf-row"><span class="zt-pf-label">间隔秒数</span>'
+        + '<input class="zt-pf-in zt-pf-num" data-k="intervalSec" type="number" min="0">'
+        + '<i>0=预警变化实时刷新；30=最小间隔30秒（默认）</i></div>'
+        + '<div class="zt-pf-hint">刷新条件：页面可见 + 预警数据变化 + 间隔满足（从变化开始计时）。'
+        + '页面不可见时变化照常记录，切回可见且间隔已满足时补刷1次；不可见期间无新变化则不刷新。</div>'
+        + '<div class="zt-fd-foot"><button class="zt-fd-apply zt-set-save">保存</button>'
+        + '<button class="zt-fd-clear zt-set-cancel">取消</button></div>';
+
+    /** 创建自建设置弹窗（遮罩+对话框常驻 body，display 切换）；幂等 */
+    function ensureSettingsDialog() {
+        if (document.getElementById('ztSettingsMask')) return;
+        var mask = document.createElement('div');
+        mask.id = 'ztSettingsMask';
+        mask.className = 'zt-filter-mask';
+        mask.style.display = 'none';
+        var box = document.createElement('div');
+        box.innerHTML = '<div class="zt-filter-dialog">' + SETTINGS_DIALOG_HTML + '</div>';
+        var dialog = box.firstChild;
+        mask.appendChild(dialog);
+        document.body.appendChild(mask);
+        /** 回填：设置 → 控件 */
+        function fill() {
+            var s = getRefreshSettings();
+            var radios = dialog.querySelectorAll('input[name="zt-ref-en"]');
+            for (var i = 0; i < radios.length; i++) {
+                radios[i].checked = Number(radios[i].value) === s.refreshEnabled;
+            }
+            var inp = dialog.querySelector('input[data-k="intervalSec"]');
+            if (inp) inp.value = s.intervalSec;
+        }
+        /** 读取控件 → 存储 */
+        function collect() {
+            var enabled = 1;
+            var radios = dialog.querySelectorAll('input[name="zt-ref-en"]');
+            for (var i = 0; i < radios.length; i++) {
+                if (radios[i].checked) enabled = Number(radios[i].value) || 0;
+            }
+            var sec = parseInt((dialog.querySelector('input[data-k="intervalSec"]') || {}).value, 10);
+            if (isNaN(sec) || sec < 0) sec = 0;
+            try {
+                localStorage.setItem(REFRESH_SETTINGS_KEY,
+                    JSON.stringify({ refreshEnabled: enabled, intervalSec: sec }));
+            } catch (e) { /* 存储失败保持内存默认 */ }
+        }
+        function close(save) {
+            if (save) collect();
+            mask.style.display = 'none';
+        }
+        dialog.querySelector('.zt-set-save').addEventListener('click', function () { close(true); });
+        dialog.querySelector('.zt-set-cancel').addEventListener('click', function () { close(false); });
+        dialog.querySelector('.zt-fd-x').addEventListener('click', function () { close(false); });
+        mask.addEventListener('click', function (e) {
+            if (e.target === mask) close(false);
+        });
+        mask.__ztOpen = function () { fill(); mask.style.display = 'flex'; };
+    }
+
+    /** 在筛选按钮旁注入"设置"齿轮图标按钮；幂等（vendor 重渲染后随筛选按钮一起补建） */
+    function ensureSettingsEntry() {
+        var anchor = document.querySelector('.zt-filter-btn');
+        if (!anchor || !anchor.parentElement) return;
+        if (anchor.parentElement.querySelector('.zt-settings-btn')) return;
+        var btn = document.createElement('span');
+        btn.className = 'zt-settings-btn';
+        btn.title = '涨停聚焦设置';
+        // TODO76：齿轮图标（Material settings 路径），颜色随 CSS currentColor 匹配暗色背景
+        btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">'
+            + '<path d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.06-.94l2.03-1.58'
+            + 'c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.61-.22l-2.39.96'
+            + 'c-.5-.38-1.03-.7-1.62-.94l-.36-2.54C14.3 2.18 14.09 2 13.85 2h-3.7'
+            + 'c-.24 0-.45.18-.49.42l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96'
+            + 'c-.24-.1-.5 0-.61.22L2.76 8.27c-.12.21-.08.47.12.61l2.03 1.58'
+            + 'c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58c-.18.14-.23.41-.12.61'
+            + 'l1.92 3.32c.12.22.37.29.61.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54'
+            + 'c.04.24.25.42.49.42h3.7c.24 0 .45-.18.49-.42l.36-2.54'
+            + 'c.59-.24 1.13-.57 1.62-.94l2.39.96c.24.1.5 0 .61-.22l1.92-3.32'
+            + 'c.12-.21.08-.47-.12-.61l-2.03-1.58ZM12 15.5c-1.93 0-3.5-1.57-3.5-3.5'
+            + 's1.57-3.5 3.5-3.5 3.5 1.57 3.5 3.5-1.57 3.5-3.5 3.5Z"/></svg>';
+        btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var mask = document.getElementById('ztSettingsMask');
+            if (mask && mask.__ztOpen) mask.__ztOpen();
+        });
+        if (anchor.nextSibling) anchor.parentElement.insertBefore(btn, anchor.nextSibling);
+        else anchor.parentElement.appendChild(btn);
+    }
+
     function applyUiOverrides() {
         try {
             // 把内层滚动触底事件转发给原站分页逻辑，保持涨停池等 tab 能继续加载后续页
@@ -2289,14 +2992,25 @@
             // TODO53：筛选优化（自建条件弹窗 / 行筛选 / 天梯配色）
             ensureFilterEntry();
             ensureFilterDialog();
+            // TODO75：设置弹窗入口（定时刷新开关/间隔）——依赖筛选按钮先注入
+            ensureSettingsEntry();
+            ensureSettingsDialog();
             applyFilters();
             applyLadderColors();
             // TODO71：连板天梯涨停原因开关与股票名称后缀（幂等重放）
             LadderReason.apply();
+            // TODO78：炸板池/连板池/涨停池三列（原因/首停/末停）渲染接管（每帧按 rowData 对齐）
+            syncPoolRenderedColumns();
+            // TODO78：清单守卫（偏离基线即重置+重拉，防注入列被列设置/缓存路径覆盖丢失）
+            ensurePoolBaseList();
+            // TODO78：跌停池原因列头显示"跌停原因"
+            ensureReasonHeaderName();
             // TODO55：最强风口详细/汇总子 tab（幂等注入 + 数据变化才重渲染）
             BestWindSummary.sync();
             // TODO67：涨停分类自建容器（tab 注入；激活态维持隐藏/渲染，签名变化才写 DOM）
             ZtClassify.sync();
+            // TODO76：炸板池默认按最后涨停时间降序（initSort 实例覆盖：剔除污染列 + 默认排序 + 无红标）
+            ensureOpenPoolSort();
             // TODO62：打板预警自建容器只在接口数据到达时由 scheduleWarningRender 调用，
             // 不放进 MutationObserver 主流程，避免 DOM 写入触发观察器造成页面无响应。
         } catch (e) {
@@ -2304,10 +3018,21 @@
         }
     }
 
+    /** TODO78 诊断日志（限频 1 秒，避免刷屏）：定位用户环境加载版本/清单状态 */
+    var DBG_LAST = 0;
+
+    function dbg(msg) {
+        var now = Date.now();
+        if (now - DBG_LAST < 1000) return;
+        DBG_LAST = now;
+        try { console.log('[ZT-DBG] ' + msg); } catch (e) { /* 忽略 */ }
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
+        dbg('adapter v111 loaded, href=' + location.href);
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=74';
+        link.href = 'vendor/zt_ui_override.css?v=77';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -2343,6 +3068,27 @@
                 rowData[c] = r;
                 if (r.name) rowNameIndex[String(r.name).trim()] = c;
             }
+        },
+        // TODO74 盘中定时刷新诊断入口：canAutoRefresh 三条件 + 内部状态（TODO75 增加设置）
+        dataRefresher: {
+            canAutoRefresh: canAutoRefresh,
+            state: function () {
+                return {
+                    ztDate: ztDate,
+                    visibility: document.visibilityState,
+                    bjHHmm: bjHHmm(),
+                    lastWarnSig: lastWarnSig,
+                    warnSigLen: lastWarnSig.length,
+                    lastWarnChangeAt: lastWarnChangeAt,
+                    lastConsumedChangeAt: lastConsumedChangeAt,
+                    lastRefreshAt: lastRefreshAt,
+                    pendingChange: lastWarnChangeAt > lastConsumedChangeAt,
+                    settings: getRefreshSettings(),
+                    loopRunning: !!document.__ztDataRefresher
+                };
+            },
+            trigger: triggerDataRefresh,
+            consumeIfDue: consumeSignalIfDue
         },
         // TODO71 连板天梯涨停原因开关诊断/单测入口
         ladderReason: {
