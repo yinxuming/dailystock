@@ -28,3 +28,26 @@ body.embedded:has(#page-ztfocus.active) #page-ztfocus {
 body.embedded .zt-focus-frame {
     min-height: 0;
 }
+
+/* 手机端修复：app-layout 变 column 后 main-content 高度来自 flex 分配（flex-basis:0%，
+   无显式高度），#page-ztfocus 的 height:100% 解析失败 → iframe 退回 HTML 默认高度
+   150px（视觉上只剩标题区、表格全部空白）。height:0 + 既有 flex-grow 让 flex 分配
+   的高度可被百分比引用；滚动仍由最内层 iframe 承担（与上方 overflow:hidden 一致）。 */
+@media (max-width: 768px) {
+    .main-content:has(#page-ztfocus.active) {
+        height: 0;
+        min-height: 0;
+        /* TODO82 问题2：stock 页手机段 main-content padding-bottom:62px 是给外壳底部
+           tab 预留的，但 ztfocus 场景 iframe 高度由 adapter 实测接管（v126），padding
+           叠加在 iframe 下方变成 ~40px 底部空白（滚动后 padding 重新生效时出现）。
+           外壳层已有自己的 tab 让位处理，此处清零 */
+        padding-bottom: 0;
+    }
+
+    /* TODO81 手机端兜底：任何子元素意外横向溢出（如分类面板 content-box 宽度叠加）
+       都不再带动整页横滑——列表横滚一律由各容器自己的 overflow-x 承担 */
+    body.embedded:has(#page-ztfocus.active),
+    body.embedded:has(#page-ztfocus.active) .main-content {
+        overflow-x: hidden;
+    }
+}

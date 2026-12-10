@@ -432,6 +432,68 @@ body.zt-fenshi-open .zt-mini-strip {
         min-width: 3.36rem !important;
         max-width: 3.36rem !important;
     }
+
+    /* TODO80 手机端列表横滑：交给原站 Swiper 原生 transform 位移（页面高度修复后本身可滑）。
+       此前强行 overflow-x:auto + wrapper max-content 与 Swiper 位移叠加，
+       把表头/首列顶出屏幕、表现为整页横滑——v79 已撤销该方案，禁止再加 */
+
+    /* TODO80 手机端：涨停分类重排——左侧分类列改为顶部横向滑动 tab（类似涨停池按钮 tab），
+       涨停池列表放分类下方占满全宽 */
+    .zt-cls-panel {
+        flex-direction: column !important;
+        margin-left: 0 !important;
+    }
+    .zt-cls-side {
+        flex: none !important;
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: center;
+        width: 100% !important;
+        box-sizing: border-box !important;  /* TODO81：vendor 作用域 content-box 下 width:100%+padding 溢出父级 16px，撑破整页出现横向滚动 */
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        border-right: none !important;
+        border-bottom: 1px solid #30363d;
+        background: #12161f;
+        padding: 0 .08rem !important;
+    }
+    .zt-cls-side-item {
+        flex: 0 0 auto !important;
+        padding: .14rem .26rem !important;
+        white-space: nowrap !important;
+    }
+    .zt-cls-main {
+        width: 100% !important;
+        box-sizing: border-box !important;  /* TODO81：同上，修 16px 溢出 */
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+    /* TODO82 问题4已回退：手机端恢复 .swiper-fenshi slide 后 swiper 横滑被抢占
+       （列表无法横向滚动），记录为已知问题（见 涨停聚焦功能与实现.md 开头），重构再解 */
+
+    /* TODO83 连板天梯手机适配：vendor 布局 item-wrapper 固定 33.3% 宽 + .72rem 高
+       （430px 下每格仅 ~112px），股票名+涨停原因长文字溢出固定高度互相叠加；
+       改为单列铺满（width:100%）+ 高度自适应 + 文字换行，板级行内多股自然向下增长，
+       页面纵向滚动承载，横向无滚动 */
+    .board-ladder .ladder-wrapper .stock-list .item-wrapper {
+        width: 100% !important;
+        height: auto !important;
+        min-height: .72rem;
+        justify-content: flex-start !important;
+        text-align: left !important;
+        padding: .08rem .12rem !important;
+        box-sizing: border-box !important;
+    }
+    .board-ladder .ladder-wrapper .stock-list .item-wrapper .basic-text {
+        white-space: normal !important;
+        word-break: break-all;
+        text-align: left !important;
+        line-height: .4rem;
+    }
+
+    /* TODO81→82 手机端表头：v129 曾改 .zt-cls-head-row position:static 避开 vendor fixed
+       吸顶层的遮挡，但列头随内容滚走仍会"消失"；v130 起列头移入独立 sticky 容器
+       .zt-cls-head-scroll（top 由 adapter 动态避开 fixed 层），本规则已不需要，删除 */
 }
 
 /* ===== TODO53 筛选条件：自建独立弹窗（遮罩+对话框，完全自控开关与应用） ===== */
@@ -1006,6 +1068,7 @@ body.zt-fenshi-open .zt-mini-strip {
     align-items: center;
     justify-content: space-between;
     padding: .14rem 0;
+    margin: 0 .16rem;   /* TODO82：移出 main 容器后自带边距（原靠 main 的 padding） */
     font-size: .24rem;
     color: #333;
 }
@@ -1090,10 +1153,28 @@ body.zt-fenshi-open .zt-mini-strip {
     border-color: #e93030 transparent transparent transparent;
 }
 
-.zt-cls-head-row {
+/* TODO82 问题1：列头独立 sticky 横滚容器——sticky 元素放在 .zt-cls-main（overflow-x:auto
+   滚动容器）内会相对 main 而非视口吸附（main 自身不滚→列头随页面滚走=滚动后列头消失）。
+   列头移出到 .zt-cls-head-scroll：sticky 吸顶（top 由 adapter 动态避开 vendor fixed 层）、
+   自身横滚并与 main 双向同步 scrollLeft；.zt-cls-head-wrap 只承载标题行（不吸顶） */
+.zt-cls-main-col {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.zt-cls-head-scroll {
     position: sticky;
-    top: 0;
-    z-index: 1;
+    top: 95px;   /* 初始值；adapter 按实测 fixed 层底缘动态覆盖 */
+    z-index: 2;
+    overflow-x: auto;
+    overflow-y: hidden;
+    background: #fff;
+    margin: 0 .16rem;
+}
+
+.zt-cls-head-row {
     color: #888;
     background: #fff;
     border-bottom: 1px solid #f0f0f0;
@@ -1396,6 +1477,12 @@ button.basic-text-jump-blue,
 .zt-cls-head-row {
     background: #1e293b !important;
     border-bottom-color: #334155 !important;
+}
+
+/* TODO83：列头 sticky 容器同步暗色——白底会在横滚条区域/边缘露出，
+   用户反馈"最后一列列头是白底"即此（head-row 铺不满 head-scroll 时露出白底） */
+.zt-cls-head-scroll {
+    background: #1e293b !important;
 }
 
 .zt-cls-row {

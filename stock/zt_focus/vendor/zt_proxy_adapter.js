@@ -246,9 +246,65 @@
         if (!tl || !wrap) return;
         var rows = tl.children;
         if (!rows.length) return;
-        // 诊断摘要（10 秒一次）：接管是否在跑、DOM 结构是否对齐
+        // 诊断摘要（10 秒一次）：行内容/行高 + 祖先链每层高度与 overflow（定位手机端视觉空白在哪一层）
+        var dbgBox = document.querySelector('.stcokList-box');
+        var dbgChain = [];
+        var dbgEl = dbgBox;
+        while (dbgEl && dbgEl !== document.documentElement && dbgChain.length < 10) {
+            var dbgCs = window.getComputedStyle(dbgEl);
+            var dbgCls = (typeof dbgEl.className === 'string' && dbgEl.className)
+                ? '.' + dbgEl.className.split(' ').slice(0, 2).join('.') : '';
+            dbgChain.push(dbgEl.tagName + dbgCls + ' h=' + dbgEl.offsetHeight
+                + ' ovY=' + dbgCs.overflowY + ' pos=' + dbgCs.position);
+            dbgEl = dbgEl.parentElement;
+        }
+        var dbgFrame = null;
+        try { dbgFrame = window.frameElement; } catch (e) { /* 跨域时不可得 */ }
+        // iframe 外侧（stock 应用）祖先链：定位 iframe 被压到 150px 的直接来源
+        var dbgOuter = [];
+        var dbgOEl = dbgFrame;
+        while (dbgOEl && dbgOuter.length < 7) {
+            var dbgOcs = window.getComputedStyle(dbgOEl);
+            var dbgOCls = (typeof dbgOEl.className === 'string' && dbgOEl.className)
+                ? '.' + dbgOEl.className.split(' ').slice(0, 2).join('.') : '';
+            dbgOuter.push(dbgOEl.tagName + dbgOCls + ' h=' + dbgOEl.offsetHeight
+                + ' ovY=' + dbgOcs.overflowY + ' flex=' + dbgOcs.flex);
+            dbgOEl = dbgOEl.parentElement;
+        }
         dbg('sync ' + pool + ' rows=' + rows.length + ' slides=' + wrap.children.length
-            + ' base=' + base.join(','));
+            + ' r0=' + (rows[0] ? (rows[0].innerText || '').replace(/\s+/g, '|').slice(0, 20) : 'NONE')
+            + ' r0H=' + (rows[0] ? rows[0].offsetHeight : -1)
+            + ' iframeH=' + (dbgFrame ? dbgFrame.offsetHeight : -1)
+            + ' bodyH=' + document.body.offsetHeight
+            + ' | IN:' + dbgChain.join(' <- ')
+            + ' || OUT:' + dbgOuter.join(' <- '));
+        // TODO80 手机端：iframe 高度 = 父视口可用高（实测），恢复内页文档滚动架构。
+        // v118 曾设 iframe=内容全高，内页永不滚动 → vendor 的 document scroll 监听
+        // （fix-top-list 表头吸顶）永不触发 → 竖向滚动时表头整根被带走（用户反馈根因）。
+        // v122 曾用 min(内容高, parent.innerHeight-130)：130 是拍脑袋常数，实测 frameTop=0
+        // （手机端 stock 页 header 不占位），130 全部变成 iframe 下方余量（用户红框空白根因）。
+        // v126 改为实测：avail = parent.innerHeight - frameTop（布局顶偏移，不用常数），
+        // iframe 恒等 avail——长内容内页滚动（吸顶生效），短内容内页背景自然延伸到底
+        // （html 暗色背景规则已有，画布区自动铺满）。min-height 用 !important 内联清零，
+        // 压过注入样式与 zt.css 的 min-height 兜底（高度从此完全由本逻辑接管）。
+        try {
+            if (dbgFrame && window.innerWidth <= 768) {
+                var dbgAvail = 0;
+                try {
+                    var pwin = window.parent;
+                    var pScroll = pwin.pageYOffset || 0;
+                    var frameTop = Math.max(0, Math.round(dbgFrame.getBoundingClientRect().top + pScroll));
+                    dbgAvail = (pwin.innerHeight || 0) - frameTop;
+                } catch (e2) { /* 跨域时兜底 */ }
+                if (dbgAvail < 400) dbgAvail = 400;
+                dbgFrame.style.setProperty('min-height', '0px', 'important');
+                if (Math.abs(dbgFrame.offsetHeight - dbgAvail) > 12) {
+                    dbgFrame.style.height = dbgAvail + 'px';
+                }
+            }
+        } catch (e) { /* 忽略 */ }
+        // TODO80 手机端：列表横滑状态摘要（3 秒限频）＋触摸事件监听惰性绑定
+        swipeDebug();
         // 行 code 一次遍历缓存（避免每 cell 重复 querySelector）
         var codes = [];
         for (var ci = 0; ci < rows.length; ci++) {
@@ -863,6 +919,167 @@
             } catch (e) { /* 实例未就绪时忽略，由 resize 兜底 */ }
         });
     }
+
+    // ===== TODO80 手机端列表横滑诊断（v120）：定位"列表无法左右滑动" =====
+    // 探针全集（一次加齐，禁止逐轮补日志）：
+    //  ①触摸事件是否到达容器（touchstart/move/cancel——cancel=浏览器手势接管，铁证）
+    //  ②swiper 实例状态（isLocked=列宽没溢出锁死 / allowTouchMove=false=实例禁滑）
+    //  ③几何（容器宽 vs wrapper scrollWidth vs 各 slide 宽——列宽被压进视口则无事可滑）
+    //  ④环境（maxTouchPoints / rem 基准 / 内页 documentElement 横向溢出）
+    var SWIPE_DBG_LAST = 0;      // 状态摘要限频（独立于 dbg，避免被 sync 日志吞掉）
+    var SWIPE_TOUCH_LAST = 0;    // 触摸事件日志限频
+    var SWIPE_TOUCH_BOUND = false; // 触摸监听只绑一次的标记（按容器属性防重绑）
+
+    /** 池列表两个 swiper 容器（表头/表体）＋短标签 */
+    function getSwipeContainers() {
+        return [
+            ['HEAD', document.querySelector('.stcokList-box .select-wrapper-top .tab-box .tab-right .swiper-container')],
+            ['BODY', document.querySelector('.stcokList-box .table-wrapper .tab-item .tab-right .swiper-container')]
+        ];
+    }
+
+    /** 触摸事件监听（passive 只读不拦截）：观察事件是否到达容器、是否被浏览器 cancel；
+     *  touchmove 时同步读取 wrapper 内联/计算 transform——内联变=swiper 在动被 CSS 压住，
+     *  内联不变=swiper 压根没调 setTranslate */
+    function bindSwipeTouchLog(tag, swc) {
+        if (!swc || swc.__ztTouchLog) return;
+        swc.__ztTouchLog = true;
+        ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (evName) {
+            swc.addEventListener(evName, function (ev) {
+                var now = Date.now();
+                if (now - SWIPE_TOUCH_LAST < 500) return; // 触摸日志独立限频 500ms
+                SWIPE_TOUCH_LAST = now;
+                var t = ev.touches && ev.touches[0];
+                var tf = '';
+                try {
+                    var w = swc.querySelector('.swiper-wrapper');
+                    tf = ' inl=' + String(w.style.transform || 'none').slice(0, 28)
+                        + ' cmp=' + String(getComputedStyle(w).transform).slice(0, 28);
+                } catch (e) { /* 忽略 */ }
+                console.log('[ZT-SWIPE] ' + tag + ' ' + ev.type
+                    + (t ? ' x=' + Math.round(t.clientX) + ' y=' + Math.round(t.clientY) : '')
+                    + ' touches=' + (ev.touches ? ev.touches.length : -1) + tf);
+            }, { passive: true });
+        });
+    }
+
+    /** 手机端滑动状态摘要（sync 循环内 3 秒一次）＋ __ZT_SWIPE_DEBUG__ 全量导出 */
+    // 注意：vue-awesome-swiper 不把实例挂到 DOM（el.swiper 不存在），实例状态只能经 Vue
+    // 实例树（#app.__vue__ 递归 $children）取组件 data.swiper；同时以 DOM 探针
+    // （swiper-container-initialized 类名 / wrapper transform）双通道交叉验证。
+    function collectSwipeState() {
+        var st = {
+            touch: 'mtp=' + (navigator.maxTouchPoints || 0) + ' ots=' + ('ontouchstart' in window),
+            rem: (function () { try { return getComputedStyle(document.documentElement).fontSize; } catch (e) { return '?'; } })(),
+            docX: 'docSW=' + document.documentElement.scrollWidth + ' docCW=' + document.documentElement.clientWidth,
+            docY: 'docSH=' + document.documentElement.scrollHeight + ' iw=' + window.innerWidth,
+            vue: '', list: []
+        };
+        // Vue 实例树探针：根走 .stcokList-box.__vue__（与清单守卫同款、已被手机端验证可达），
+        // #app.__vue__ 在此环境取不到（app=0），不再使用
+        try {
+            var boxEl = document.querySelector('.stcokList-box');
+            var root = boxEl && boxEl.__vue__;
+            var v = { box: !!boxEl, root: !!root, kids: 0, swInst: 0 };
+            var insts = [];
+            if (root) {
+                (function walk(c) {
+                    v.kids++;
+                    if (c && c.swiper && c.swiper.el) { v.swInst++; insts.push(c.swiper); }
+                    (c.$children || []).forEach(walk);
+                })(root);
+            }
+            st.vue = 'box=' + (v.box ? 1 : 0) + ' root=' + (v.root ? 1 : 0)
+                + ' kids=' + v.kids + ' swInst=' + v.swInst;
+            // 实例级插桩：一次性拦截 setTranslate + 读取 touchEventsData 内部状态——
+            // 直接分辨"swiper 没调用 setTranslate"还是"调了但 transform 被 CSS 压住"
+            insts.forEach(function (sw) {
+                if (!sw.__ztPatched) {
+                    sw.__ztPatched = true;
+                    var orig = sw.setTranslate;
+                    sw.setTranslate = function (t) {
+                        var now = Date.now();
+                        if (!sw.__ztLastSet || now - sw.__ztLastSet > 500) {
+                            console.log('[ZT-SWIPE] setTranslate(' + Math.round(t) + ')');
+                            sw.__ztLastSet = now;
+                        }
+                        return orig.apply(this, arguments);
+                    };
+                }
+                var td = sw.touchEventsData || {};
+                var el = sw.el;
+                var wrapEl = el.querySelector('.swiper-wrapper');
+                var widths = [];
+                if (wrapEl && wrapEl.children) {
+                    for (var i = 0; i < wrapEl.children.length && i < 8; i++) {
+                        widths.push(wrapEl.children[i].offsetWidth);
+                    }
+                }
+                var p = sw.params || {};
+                st.list.push((el.closest && el.closest('.select-wrapper-top')) ? 'HEAD' : 'BODY'
+                    + ' lock=' + sw.isLocked + ' atm=' + sw.allowTouchMove + '/' + p.allowTouchMove
+                    + ' itd[T=' + td.isTouched + ' M=' + td.isMoved + ' S=' + td.isScrolling
+                    + ' sm=' + td.startMoving + '] tr=' + Math.round(sw.translate || 0)
+                    + ' T=[' + Math.round(sw.minTranslate()) + ',' + Math.round(sw.maxTranslate()) + ']'
+                    + ' ang=' + p.touchAngle + ' thr=' + p.threshold + ' nested=' + p.nested
+                    + ' sim=' + p.simulateTouch + ' swH=' + (p.swipeHandler || 'none')
+                    + ' cw=' + el.clientWidth + ' wSW=' + (wrapEl ? wrapEl.scrollWidth : -1)
+                    + ' slides=[' + widths.join(',') + ']');
+            });
+        } catch (e) { st.vue += ' ERR:' + e.message; }
+        // DOM 兜底探针：容器初始化类名 + transform（Vue 不可达时仍可判断）
+        getSwipeContainers().forEach(function (pair) {
+            var tag = pair[0], swc = pair[1];
+            if (!swc) { st.list.push(tag + ' MISSING'); return; }
+            bindSwipeTouchLog(tag, swc);
+            var cls = String(swc.className || '');
+            st.list.push(tag + ' DOM init=' + (cls.indexOf('swiper-container-initialized') > -1 ? 1 : 0)
+                + ' horiz=' + (cls.indexOf('swiper-container-horizontal') > -1 ? 1 : 0));
+        });
+        // 底部尾部空隙探针：docSH 与 entance-box 底边的差值来源（竖向滚到底的大片空白）。
+        // TAIL 已证实 entance-box 顶部有 fix-wrapper(95)/fix-fill(95)/checkbox(54) 占位，
+        // 且 wrapper(2852) 与 stcokList(2636) 之间有 ~216px 差值——本层列出各自子元素点名
+        try {
+            var eb = document.querySelector('.entance-box');
+            var lw = document.querySelector('.limtupStrength-wrapper');
+            var sb = document.querySelector('.stcokList-box');
+            var listKids = function (el, max) {
+                var out = [];
+                if (el && el.children) {
+                    for (var ki = 0; ki < el.children.length && ki < max; ki++) {
+                        var kc = el.children[ki];
+                        var kcs = getComputedStyle(kc);
+                        out.push(kc.tagName + '.' + String(kc.className).split(' ').slice(0, 2).join('.')
+                            + ' h=' + kc.offsetHeight + ' ' + kcs.position + '/' + kcs.display);
+                    }
+                }
+                return out.join(' | ');
+            };
+            var fl = document.querySelector('.fix-listTop');
+            st.tail = 'wrapperKids=[' + listKids(lw, 6) + ']'
+                + ' || listKids=[' + listKids(sb, 6) + ']'
+                + ' || fixListTop=' + (fl ? 'h=' + fl.offsetHeight + ' ' + getComputedStyle(fl).display : 'ABSENT')
+                + ' || fixTopPos=' + (function () {
+                    var fw = document.querySelector('.fix-wrapper');
+                    return fw ? getComputedStyle(fw).position : 'none';
+                })();
+        } catch (e) { st.tail = 'tail-err'; }
+        return st;
+    }
+
+    function swipeDebug() {
+        if (window.innerWidth > 768) return;
+        var now = Date.now();
+        if (now - SWIPE_DBG_LAST < 3000) return;
+        SWIPE_DBG_LAST = now;
+        var st = collectSwipeState();
+        // 直接 console.log（独立限频），不与 sync 日志共用 dbg 1 秒限频器——否则永远被 sync 吞掉
+        try { console.log('[ZT-DBG] SWIPE ' + st.touch + ' rem=' + st.rem + ' ' + st.docX + ' ' + st.docY
+            + ' | ' + st.vue + ' | ' + st.list.join(' || ') + ' | TAIL ' + st.tail); } catch (e) { /* 忽略 */ }
+    }
+
+    // 控制台诊断入口（验证用）：随时取全量滑动状态
+    window.__ZT_SWIPE_DEBUG__ = collectSwipeState;
 
     // ===== TODO53 筛选优化 =====
     // ①筛选弹层点击外部自动关闭 ②记住上次tab ③多条件筛选（最后涨停时间段/形态/板数/市值）持久化
@@ -1922,7 +2139,10 @@
         // TODO74：声明提升到适配器外层作用域，供 ZtClassify 与盘中定时刷新 triggerDataRefresh 共用
         var CACHE_TTL = 10 * 60 * 1000;              // 当日缓存有效期 10 分钟
         var state = { tab: null, bar: null, panel: null, header: null, table: null,
-            active: false, theme: '__all__', sortKey: 'last', sortDesc: false, sig: '' };
+            active: false, theme: '__all__', sortKey: 'last', sortDesc: false, sig: '',
+            // TODO81：用户是否手动点过自建池 tab——挂 state 不挂 bar（bar 会被 Vue 重渲染
+            // 反复重建，挂 bar 上必被重置，120ms 默认页逻辑随即把激活面板强制退回涨停池）
+            userInteracted: false };
         var poolCacheTriedKey = '';                  // 已尝试恢复缓存的日期
 
         /** 从 localStorage 键中发现最近缓存的交易日（刷新后 ztDate 尚未由 XHR 到达时用） */
@@ -2130,7 +2350,8 @@
         }
 
         /** 右侧表格 HTML：列/格式与原站涨停池一致，默认沿用原站行序（sortKey=''） */
-        function mainHtml() {
+        /** 分类当前行集（题材过滤 + 排序），标题行/列头/表体共用 */
+        function clsRows() {
             var codes = pickCodes(boardGroups && boardGroups.groups, ztCodes, state.theme);
             var rows = [];
             for (var i = 0; i < codes.length; i++) {
@@ -2139,12 +2360,20 @@
                 if (r) rows.push(r);
             }
             if (state.sortKey) rows = sortRows(rows, state.sortKey, state.sortDesc);
-            var html = '<div class="zt-cls-mainhead"><span>涨停池 · ' + esc(
+            return rows;
+        }
+
+        /** 面板标题行（池名+题材+计数+涨停简图） */
+        function headWrapHtml(rows) {
+            return '<div class="zt-cls-mainhead"><span>涨停池 · ' + esc(
                 state.theme === '__all__' ? '全部' : state.theme) + '（' + rows.length + '）</span>'
                 + '<a class="zt-cls-img" target="_blank" rel="noopener" title="summary_image：同花顺交易日16点后更新当天数据；16点前可能仍显示上一交易日，15-16点可能404" href="'
                 + esc(summaryImageUrl(ztDate || bjToday())) + '">涨停简图↗</a></div>';
-            html += '<div class="zt-cls-head-row zt-cls-head-wide">'
-                + '<div class="zt-cls-c1" data-sort="name">股票' + sortIcon('name') + '</div>'
+        }
+
+        /** 列头行（位于独立 sticky 横滚容器 .zt-cls-head-scroll 内，见 bindClsScrollSync） */
+        function headRowHtml() {
+            return '<div class="zt-cls-c1" data-sort="name">股票' + sortIcon('name') + '</div>'
                 + '<div class="zt-cls-c0" data-sort="preview">分时预览' + sortIcon('preview') + '</div>'
                 + '<div class="zt-cls-c2" data-sort="change">涨幅' + sortIcon('change') + '</div>'
                 + '<div class="zt-cls-c3" data-sort="reason">涨停原因' + sortIcon('reason') + '</div>'
@@ -2157,8 +2386,13 @@
                 + '<div class="zt-cls-c10" data-sort="order_amount">封单额' + sortIcon('order_amount') + '</div>'
                 + '<div class="zt-cls-c11" data-sort="turnover_rate">换手率' + sortIcon('turnover_rate') + '</div>'
                 + '<div class="zt-cls-c12" data-sort="currency_value">流通市值' + sortIcon('currency_value') + '</div>'
-                + '<div class="zt-cls-c13" data-sort="limit_up_suc_rate">近一年涨停封板率' + sortIcon('limit_up_suc_rate') + '</div></div>';
-            for (i = 0; i < rows.length; i++) {
+                + '<div class="zt-cls-c13" data-sort="limit_up_suc_rate">近一年涨停封板率' + sortIcon('limit_up_suc_rate') + '</div>';
+        }
+
+        /** 表体行 */
+        function mainHtml(rows) {
+            var html = '';
+            for (var i = 0; i < rows.length; i++) {
                 var r = rows[i];
                 var ch = Number(r.change_rate) || 0;
                 var pv = ztPoolPreview[normCode(r.code)] || poolPreview[normCode(r.code)];
@@ -2234,9 +2468,11 @@
             if (!bar) {
                 bar = document.createElement('div');
                 bar.className = 'zt-cls-tabs';
-                // 路由切走会销毁自建 tab/面板；新栏按实例重新走默认页，旧节点引用与签名必须清空
+                // 路由切走会销毁自建 tab/面板；新栏按实例重新走默认页，旧节点引用与签名必须清空。
+                // TODO81：state.active 不再重置——同页 Vue 重渲染也会重建 bar，清掉会把激活中的
+                // 分类面板退回涨停池（手机端盘中轮询重渲染频繁，用户反馈的"分类还是有问题"根因）
+                try { console.log('[ZT-CLS] bar rebuilt active=' + state.active + ' userInt=' + state.userInteracted); } catch (eLog) { /* 忽略 */ }
                 bar.__ztRestored = false;
-                state.active = false;
                 state.panel = null;
                 state.header = null;
                 state.table = null;
@@ -2252,9 +2488,14 @@
                     if (!t || t === bar) return;
                     var idx = Number(t.getAttribute('data-i')) || 0;
                     bar.__ztUserInteracted = true;   // 用户已手动选择，默认页切换不再覆盖
+                    state.userInteracted = true;     // TODO81：持久标记（bar 重建不丢）
                     // TODO75：再次点击当前选中池 tab = 手动刷新该池列表
                     //（vendor handleTabClick 对同池调用不重拉数据，这里直接调实例重拉）
-                    if (idx !== 1 && refreshPoolTabIfCurrent(TAB_VALUES[idx])) return;
+                    // TODO82 问题3：分类面板激活期间必须先退出面板——此时原站组件仍停在
+                    // 进入分类前的池（nowType 未变），refreshPoolTabIfCurrent 会误判"当前池
+                    // =目标池"而直接 return，跳过 deactivate 导致面板不退出、列表不恢复
+                    // （用户反馈"点涨停池无反应，点冲刺后再点才有反应"根因）
+                    if (idx !== 1 && !state.active && refreshPoolTabIfCurrent(TAB_VALUES[idx])) return;
                     if (idx === 1) { activate(); return; }
                     deactivate();
                     switchOriginalTab(idx);
@@ -2272,12 +2513,15 @@
                 for (var k2 = 0; k2 < bar.children.length; k2++) {
                     bar.children[k2].classList.toggle('on', TAB_LABELS[k2] === selText);
                 }
+            } else {
+                // TODO81：bar 重建后保持分类激活态高亮（面板显示由 sync 守卫维持）
+                markTab(1);
             }
             // 每次新建自建 tab 栏默认进入涨停池；不再记忆上次选项，避免选中态与数据不一致
             if (!bar.__ztRestored && origBar && origBar.querySelectorAll('.tab-item').length) {
                 bar.__ztRestored = true;
                 setTimeout(function () {
-                    if (!document.contains(bar) || bar.__ztUserInteracted || state.active) return;
+                    if (!document.contains(bar) || state.userInteracted || state.active) return;
                     deactivate();
                     markTab(0);
                     switchOriginalTab(0);
@@ -2309,13 +2553,66 @@
                 panel = document.createElement('div');
                 panel.className = 'zt-cls-panel';
                 panel.style.display = 'none';
-                panel.innerHTML = '<div class="zt-cls-side"></div><div class="zt-cls-main"></div>';
+                // TODO82 问题1：列头放入独立 sticky 横滚容器 .zt-cls-head-scroll——
+                // 旧结构 head-row 在 .zt-cls-main（overflow-x:auto 滚动容器）内，
+                // sticky 相对 main 而非视口吸附（main 自身不滚）→ 列头随页面滚走
+                // = 「列表滚动后列头消失（PC/手机都有）」根因，实测 viewportY=-412 证实
+                panel.innerHTML = '<div class="zt-cls-side"></div>'
+                    + '<div class="zt-cls-main-col">'
+                    + '<div class="zt-cls-head-wrap"></div>'
+                    + '<div class="zt-cls-head-scroll"><div class="zt-cls-head-row zt-cls-head-wide"></div></div>'
+                    + '<div class="zt-cls-main"></div>'
+                    + '</div>';
                 var tw = box.querySelector('.table-wrapper');
                 if (tw && tw.parentNode === box) box.insertBefore(panel, tw.nextSibling);
                 else box.appendChild(panel);
                 bindPanel(panel);
+                bindClsScrollSync(panel);
             }
             return panel;
+        }
+
+        /**
+         * TODO82 问题1：列头吸顶配套——
+         * 1) 列头/表体是两个独立横滚区，双向同步 scrollLeft 保持列对齐；
+         * 2) 吸顶 top 动态取 vendor fixed 吸顶层（.fix-wrapper / .select-wrapper-top）
+         *    的最大底缘：未滚时仅 fix-wrapper（h=95），滚动后 select-wrapper-top 也转 fixed
+         *    （本环境 top=75 h=64），机型/rem 差异靠实测自适应，不硬编码。
+         */
+        function bindClsScrollSync(panel) {
+            var headScroll = panel.querySelector('.zt-cls-head-scroll');
+            var main = panel.querySelector('.zt-cls-main');
+            if (!headScroll || !main) return;
+            var syncing = false;
+            headScroll.addEventListener('scroll', function () {
+                if (syncing) return; syncing = true;
+                main.scrollLeft = headScroll.scrollLeft;
+                syncing = false;
+            }, { passive: true });
+            main.addEventListener('scroll', function () {
+                if (syncing) return; syncing = true;
+                headScroll.scrollLeft = main.scrollLeft;
+                syncing = false;
+            }, { passive: true });
+            var lastTop = -1;
+            function updateTop() {
+                var maxBottom = 0;
+                var cands = document.querySelectorAll('.fix-wrapper, .stcokList-box .select-wrapper-top');
+                for (var i = 0; i < cands.length; i++) {
+                    var cs = getComputedStyle(cands[i]);
+                    if (cs.position !== 'fixed') continue;
+                    var b = cands[i].getBoundingClientRect();
+                    if (b.height > 5 && b.bottom > maxBottom && b.bottom < 320) maxBottom = b.bottom;
+                }
+                var top = Math.round(maxBottom);
+                if (top !== lastTop) { lastTop = top; headScroll.style.top = top + 'px'; }
+            }
+            updateTop();
+            var topTimer = 0;
+            document.addEventListener('scroll', function () {
+                if (topTimer) return;
+                topTimer = setTimeout(function () { topTimer = 0; updateTop(); }, 200);
+            }, { passive: true });
         }
 
         /** 激活：以原站当前行序为「全部」数据 → 隐藏原表 → 显示面板 → 拉分类数据 */
@@ -2337,19 +2634,31 @@
             state.sortKey = 'last';
             state.sortDesc = false;
             state.active = true;
+            try { console.log('[ZT-CLS] activate enter codes=' + ztCodes.length); } catch (eLog) { /* 忽略 */ }
             markTab(1);
             var panel = ensurePanel();
-            if (!panel) return;
+            if (!panel) { try { console.log('[ZT-CLS] activate ABORT: ensurePanel=null'); } catch (eLog) { /* 忽略 */ } return; }
             state.panel = panel;
             panel.style.display = 'flex';
             hideOriginal(true);
-            fetchBoardGroup(false);
+            try { console.log('[ZT-CLS] activate shown: panel=' + panel.style.display
+                + ' headerHid=' + !!(state.header && state.header.style.display === 'none')
+                + ' tableHid=' + !!(state.table && state.table.style.display === 'none')); } catch (eLog) { /* 忽略 */ }
+            try {
+                fetchBoardGroup(false);
+            } catch (eCls) {
+                try { console.log('[ZT-CLS] activate ERR after show: ' + eCls.message); } catch (eLog) { /* 忽略 */ }
+            }
             state.sig = '';   // 路由切走重建后内容为空，强制重建
-            render();
+            try { render(); } catch (eR) {
+                try { console.log('[ZT-CLS] render ERR: ' + eR.message); } catch (eLog) { /* 忽略 */ }
+            }
         }
 
         /** 停用：恢复原表显示 + 收起面板（自建栏高亮由调用方 markTab 设置） */
         function deactivate() {
+            // 低频事件直接打调用栈前 2 层，定位是谁把激活面板退回的
+            try { console.log('[ZT-CLS] deactivate stack=' + String(new Error().stack || '').split('\n').slice(1, 3).join(' <- ')); } catch (eLog) { /* 忽略 */ }
             state.active = false;
             if (state.header) state.header.style.display = '';
             if (state.table) state.table.style.display = '';
@@ -2413,8 +2722,12 @@
                 + '|' + state.sortKey + '|' + state.sortDesc + '|' + (ztDate || '');
             if (sig === state.sig) return;
             state.sig = sig;
+            // TODO82 问题1：列头/标题/表体分容器更新（sticky 容器与 main 独立横滚，见 bindClsScrollSync）
+            var clsNow = clsRows();
             state.panel.querySelector('.zt-cls-side').innerHTML = sideHtml();
-            state.panel.querySelector('.zt-cls-main').innerHTML = mainHtml();
+            state.panel.querySelector('.zt-cls-head-wrap').innerHTML = headWrapHtml(clsNow);
+            state.panel.querySelector('.zt-cls-head-scroll .zt-cls-head-row').innerHTML = headRowHtml();
+            state.panel.querySelector('.zt-cls-main').innerHTML = mainHtml(clsNow);
         }
 
         /** 主动拉取题材分类（盘中直接用实时涨停池原因分组，不读/不写 board_group_data 缓存） */
@@ -2465,9 +2778,21 @@
         }
 
         /** applyUiOverrides 主流程调用：注入 tab；激活态时维持隐藏与渲染 */
+        var CLS_SYNC_LAST = 0;
         function sync() {
             if (!ensureTab()) return;
             if (!state.active) return;
+            // 限频 3 秒打印守卫执行状态（低频，定位面板退回类问题）
+            try {
+                var nowC = Date.now();
+                if (nowC - CLS_SYNC_LAST > 3000) {
+                    CLS_SYNC_LAST = nowC;
+                    var pNow = state.panel;
+                    console.log('[ZT-CLS] sync-guard active=1 inDoc=' + (pNow && document.contains(pNow) ? 1 : 0)
+                        + ' disp=' + (pNow ? pNow.style.display : 'null')
+                        + ' tableHid=' + (state.table && state.table.style.display === 'none' ? 1 : 0));
+                }
+            } catch (eLog) { /* 忽略 */ }
             tryRestorePoolCache();
             fetchBoardGroup(false);   // 交易日/缓存变化后再试（内部按日期去重）
             var panel = ensurePanel();
@@ -3029,10 +3354,32 @@
     }
 
     document.addEventListener('DOMContentLoaded', function () {
-        dbg('adapter v111 loaded, href=' + location.href);
+        dbg('adapter v131 loaded, href=' + location.href);
+        // TODO80 手机端 iframe 高度兜底：stock 应用手机 flex column 布局下 main-content 无显式
+        // 高度，#page-ztfocus 的 height:100% 解析失败 → iframe 退回 HTML 默认 150px（视觉空白）。
+        // 直接向同源父文档注入 min-height 兜底样式，不依赖 stock/index.html 的缓存更新。
+        try {
+            if (window.parent && window.parent !== window) {
+                var pdoc = window.parent.document;
+                if (!pdoc.getElementById('ztMobileHeightFix')) {
+                    var pstyle = pdoc.createElement('style');
+                    pstyle.id = 'ztMobileHeightFix';
+                    pstyle.textContent =
+                        '@media (max-width:768px){'
+                        + 'body.embedded .zt-focus-frame{min-height:calc(100vh - 130px)!important;}'
+                        // 手机端整页滚动：iframe 高度由适配器按内容精确设置，外壳/stock 页面自然滚动，
+                        // 消除固定高度导致的底部大片空白
+                        + 'body.embedded:has(#page-ztfocus.active),'
+                        // overflow-x:hidden：内页列表横向溢出由列表内部 Swiper 消化，禁止带动外壳整页横滑
+                        + 'body.embedded:has(#page-ztfocus.active) .main-content{overflow-y:auto!important;overflow-x:hidden!important;height:auto!important;}'
+                        + '}';
+                    pdoc.head.appendChild(pstyle);
+                }
+            }
+        } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=77';
+        link.href = 'vendor/zt_ui_override.css?v=82';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
