@@ -355,5 +355,14 @@ assert('最近涨停/近10日/近1年三列 title 提示（次数与日期列表
     && CODE.indexOf('title="近1年涨停日期：') >= 0
     && CODE.indexOf('c10: dates10.length') >= 0);
 
+// ---------- v149 连板天梯股票单元格左对齐 ----------
+assert('连板天梯股票单元格 PC 段左对齐（vendor 原生 center 被覆盖）',
+    (() => {
+        const anchor = CSS.indexOf('v149：股票数据单元格左对齐');
+        const b = CSS.slice(anchor, anchor + 700);
+        return anchor >= 0 && b.indexOf('justify-content: flex-start !important') >= 0
+            && b.indexOf('text-align: left !important') >= 0 && b.indexOf('padding-left: .12rem') >= 0;
+    })());
+
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

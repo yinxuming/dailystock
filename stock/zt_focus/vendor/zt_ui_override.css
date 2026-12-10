@@ -1755,6 +1755,18 @@ button.basic-text-jump-blue,
     background: transparent !important;
 }
 
+/* v149：股票数据单元格左对齐（vendor 原始 justify-content/text-align 均为 center，
+   手机段已有覆盖但 PC 段缺失——导致桌面下股票名+原因居中，与其他列表列不对齐） */
+.board-ladder .ladder-wrapper .stock-list .item-wrapper {
+    justify-content: flex-start !important;
+    text-align: left !important;
+    padding-left: .12rem !important;
+    box-sizing: border-box !important;
+}
+.board-ladder .ladder-wrapper .stock-list .item-wrapper .basic-text {
+    text-align: left !important;
+}
+
 /* TODO71 连板天梯涨停原因开关：默认开启，点击切换股票名后的（涨停原因） */
 .board-ladder .zt-ladder-reason-toggle {
     display: inline-flex;
