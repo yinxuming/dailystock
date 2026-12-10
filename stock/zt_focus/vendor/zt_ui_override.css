@@ -1073,6 +1073,25 @@ body.zt-fenshi-open .zt-mini-strip {
     color: #333;
 }
 
+/* TODO84：原因分类切换开关（标题行内、涨停简图链接左侧） */
+.zt-cls-reason-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: .06rem;
+    margin-left: auto;
+    margin-right: .16rem;
+    font-size: .2rem;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+.zt-cls-reason-toggle .zt-cls-reason-ck {
+    width: .26rem;
+    height: .26rem;
+    margin: 0;
+    cursor: pointer;
+}
+
 .zt-cls-img {
     font-size: .22rem;
     color: #e93030;

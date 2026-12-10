@@ -21,21 +21,28 @@
         return PROXY_FALLBACK;
     }
 
-    /** 把原始同花顺 URL 改写为代理 URL；非目标接口保持不动 */
+    /**
+     * 把原始同花顺 URL 改写为代理 URL；非目标接口保持不动。
+     * TODO84：实测同花顺全部数据接口已开放 CORS（/dataapi/limit_up/* 返回 ACAO=*，
+     * ozone board_group_data 动态回显 Origin）——改为直连，降低代理波动导致的
+     * 20s 超时/刷新失败；页面已加 <meta name="referrer" content="no-referrer">
+     * 消除 Referer 溯源。注意：跨域 fetch 的 Origin 头无法去除，公开站点直连
+     * 仍可能被服务端按 Origin 封禁；如需回退代理，恢复下方 isTarget 判断即可。
+     */
     function proxify(url) {
         if (typeof url !== 'string') return url;
         var raw = url;
-        if (raw.indexOf('//') === 0) raw = location.protocol + raw;
-        // 原站业务配置请求使用根相对路径 /basicapi/...，本地页面需还原为原站域名再走代理
-        if (raw.indexOf('/basicapi/') === 0) raw = 'https://data.10jqka.com.cn' + raw;
-        var isTarget = raw.indexOf('/dataapi/limit_up/') >= 0
-            || raw.indexOf('/limit_up/basicapi/') >= 0
-            || raw.indexOf('/basicapi/cmdb/') >= 0
-            || raw.indexOf('data.10jqka.com.cn/dataapi/limit_up') >= 0
-            || raw.indexOf('/draw_lots/v1/rank/') >= 0;   // TODO67 题材分类接口无 CORS 头，必须走代理
-        if (!isTarget) return url;
         var base = String(proxyBase() || PROXY_FALLBACK).replace(/\/+$/, '');
-        return base + '/proxy?target=' + encodeURIComponent(raw);
+        if (raw.indexOf('//') === 0) raw = location.protocol + raw;
+        // 原站业务配置请求使用根相对路径 /basicapi/...，本地页面需还原为原站域名
+        // （cmdb 配置接口未实测 CORS 且直连相对路径会打到本站 404——basicapi 一律走代理）
+        if (raw.indexOf('/basicapi/') === 0) {
+            return base + '/proxy?target=' + encodeURIComponent('https://data.10jqka.com.cn' + raw);
+        }
+        // TODO84：以下接口全部实测 CORS 放行，直连（原代理清单留存备查）：
+        // /dataapi/limit_up/（池/change/trade_day/block_top，ACAO=*）
+        // /draw_lots/v1/rank/（board_group_data，ozone 域动态回显 Origin）
+        return raw;   // 协议相对 URL（//domain/...）统一展开为显式协议
     }
 
     /** 池接口首屏只请求 15 条，统一改为接口上限 200，一次拿全避免内层滚动后分页受代理波动影响。
@@ -523,9 +530,9 @@
     var lastConsumedChangeAt = 0;   // 最近一次已消费（已触发刷新）的变化时间
     var lastRefreshAt = 0;
 
-    /** 读取设置（每轮循环读取，解析失败/缺省回退：开启 + 30 秒最小间隔） */
+    /** 读取设置（每轮循环读取，解析失败/缺省回退：开启 + 30 秒最小间隔 + 预警轮询 5 秒） */
     function getRefreshSettings() {
-        var def = { refreshEnabled: 1, intervalSec: 30 };
+        var def = { refreshEnabled: 1, intervalSec: 30, warnPollSec: 5 };
         try {
             var raw = localStorage.getItem(REFRESH_SETTINGS_KEY);
             if (!raw) return def;
@@ -533,7 +540,9 @@
             if (!parsed || typeof parsed !== 'object') return def;
             return {
                 refreshEnabled: parsed.refreshEnabled === 0 ? 0 : 1,
-                intervalSec: (parseInt(parsed.intervalSec, 10) || 0)
+                intervalSec: (parseInt(parsed.intervalSec, 10) || 0),
+                // TODO84：打板预警轮询间隔（vendor 固定 5s setInterval 的节流下限），最小 5
+                warnPollSec: Math.max(5, parseInt(parsed.warnPollSec, 10) || 5)
             };
         } catch (e) { return def; }
     }
@@ -611,6 +620,27 @@
         }, 400);
     }
 
+    /** TODO84：打板预警轮询节流——vendor 组件固定 setInterval(getData("latest"), 5e3)，
+     *  把 getData 包装为按设置间隔（warnPollSec≥5）节流的版本：间隔内直接跳过真实请求。
+     *  vendor 组件可能被 Vue 重渲染重建，主循环每 10 秒补包一次（幂等标志在组件实例上）。 */
+    var lastWarnPollAt = 0;
+    function ensureWarnPollThrottle() {
+        var box = document.querySelector('.boardWran-box');
+        var vm = box && box.__vue__;
+        if (!vm || vm.__ztPollThrottled || typeof vm.getData !== 'function') return;
+        vm.__ztPollThrottled = true;
+        var orig = vm.getData;
+        vm.getData = function (type, flag) {
+            try {
+                var gap = (getRefreshSettings().warnPollSec || 5) * 1000;
+                var now = Date.now();
+                if (now - lastWarnPollAt < gap - 200) return;   // 间隔未到：跳过本次轮询请求
+                lastWarnPollAt = now;
+            } catch (e) { /* 设置读取失败不节流，保持原行为 */ }
+            return orig.call(this, type, flag);
+        };
+    }
+
     /** 主判定：满足三条件（页面可见 + 有未消费的数据变化 + 距上次刷新间隔达标）时消费并刷新。
      *  intervalSec=0 沿用页面各自默认节流；N>0 统一为最小 N 秒。
      *  由 10s 循环与 visibilitychange（切回可见立即补判）共同调用。 */
@@ -634,6 +664,7 @@
     if (!document.__ztDataRefresher) {
         document.__ztDataRefresher = setInterval(function () {
             try {
+                ensureWarnPollThrottle();
                 checkWarnSignal();
                 consumeSignalIfDue();
             } catch (e) { /* 刷新失败不影响主流程 */ }
@@ -1129,8 +1160,12 @@
     var ztVersion = 0;
     /** 当前交易日 YYYYMMDD（取自池接口 date 参数；缺失回退北京今天） */
     var ztDate = '';
-    /** board_group_data 解析结果 {groups:[{name,num,codes}], byCode:{code:[题材名]}} */
+    /** board_group_data 解析结果 {groups:[{name,num,codes}], byCode:{code:[题材名]}}（已按池过滤，渲染用） */
     var boardGroups = null;
+    /** TODO84：接口/缓存原始分组（未按池过滤）；池行变化时用它重过滤，避免重新请求接口 */
+    var boardGroupsRaw = null;
+    /** boardGroupsRaw 完成池过滤时的 ztVersion（池行变化才需要重过滤） */
+    var boardFilteredVersion = -1;
     var boardVersion = 0;
     /** 已按 ztDate 拉取过的分类日期（避免重复请求） */
     var boardFetchedDate = '';
@@ -1255,6 +1290,36 @@
             if (groups[i].name === theme) return groups[i].codes.slice();
         }
         return [];
+    }
+
+    /**
+     * TODO84：board_group_data 分组按当前涨停池过滤（纯函数，供单测）。
+     * 接口返回的是分类生成日（当日16点前=上一交易日）的涨停股分类；规则：
+     * - 分类里的股票仍在当前涨停池 → 分类有效，保留
+     * - 分类里的股票已不在当前涨停池 → 忽略（从组中剔除；组空则整组剔除）
+     * - 当前池新涨停但不在任何分类 → 不归入任何题材组，仅出现在「全部」
+     * @param {{groups:Array,byCode:Object}} parsed parseBoardGroup/buildGroupsFromPoolRows 结果
+     * @param {string[]} poolCodes 当前涨停池代码表
+     */
+    function filterBoardGroupsByPool(parsed, poolCodes) {
+        var pool = Object.create(null);
+        for (var i = 0; i < (poolCodes || []).length; i++) pool[poolCodes[i]] = 1;
+        var groups = [];
+        var byCode = Object.create(null);
+        for (var j = 0; j < ((parsed && parsed.groups) || []).length; j++) {
+            var g = parsed.groups[j];
+            var codes = [];
+            for (var k = 0; k < (g.codes || []).length; k++) {
+                var c = g.codes[k];
+                if (pool[c]) {
+                    codes.push(c);
+                    if (!byCode[c]) byCode[c] = [];
+                    if (byCode[c].indexOf(g.name) < 0) byCode[c].push(g.name);
+                }
+            }
+            if (codes.length) groups.push({ name: g.name, num: codes.length, codes: codes });
+        }
+        return { groups: groups, byCode: byCode };
     }
 
     /** localStorage 安全读写（隐私模式/独立域下禁用时静默降级） */
@@ -2140,6 +2205,9 @@
         var CACHE_TTL = 10 * 60 * 1000;              // 当日缓存有效期 10 分钟
         var state = { tab: null, bar: null, panel: null, header: null, table: null,
             active: false, theme: '__all__', sortKey: 'last', sortDesc: false, sig: '',
+            // TODO84：reasonMode=按涨停原因实时分组（TODO69 原行为）；0=默认按 board_group_data
+            // 同花顺题材接口分类（用户反馈：没要求改过默认数据源，原因分类降级为可选开关）
+            reasonMode: lsGet('zt_cls_reason_mode_v1') === '1' ? 1 : 0,
             // TODO81：用户是否手动点过自建池 tab——挂 state 不挂 bar（bar 会被 Vue 重渲染
             // 反复重建，挂 bar 上必被重置，120ms 默认页逻辑随即把激活面板强制退回涨停池）
             userInteracted: false };
@@ -2363,10 +2431,14 @@
             return rows;
         }
 
-        /** 面板标题行（池名+题材+计数+涨停简图） */
+        /** 面板标题行（池名+题材+计数 + 原因分类开关 + 涨停简图） */
         function headWrapHtml(rows) {
             return '<div class="zt-cls-mainhead"><span>涨停池 · ' + esc(
                 state.theme === '__all__' ? '全部' : state.theme) + '（' + rows.length + '）</span>'
+                // TODO84：分类数据源切换开关（默认关=board_group_data 同花顺题材；开=按涨停原因）
+                + '<label class="zt-cls-reason-toggle" title="开启后按涨停原因实时分组（原行为）；'
+                + '关闭按同花顺题材分类接口（board_group_data）分组">'
+                + '<input type="checkbox" class="zt-cls-reason-ck"' + (state.reasonMode ? ' checked' : '') + '>原因分类</label>'
                 + '<a class="zt-cls-img" target="_blank" rel="noopener" title="summary_image：同花顺交易日16点后更新当天数据；16点前可能仍显示上一交易日，15-16点可能404" href="'
                 + esc(summaryImageUrl(ztDate || bjToday())) + '">涨停简图↗</a></div>';
         }
@@ -2695,6 +2767,26 @@
                 state.sig = '';
                 render();
             });
+            // TODO84：原因分类开关——headWrapHtml 每次 render 重建，change 事件委托到 panel
+            panel.addEventListener('change', function (e) {
+                var t = e.target;
+                if (!t || !t.classList || !t.classList.contains('zt-cls-reason-ck')) return;
+                state.reasonMode = t.checked ? 1 : 0;
+                try { lsSet('zt_cls_reason_mode_v1', state.reasonMode ? '1' : ''); } catch (eIgn) { /* 忽略 */ }
+                boardFetchedDate = '';   // 允许 fetchBoardGroup 重新拉取/重建
+                boardVersion++;
+                if (state.reasonMode) {
+                    // 原因分组：直接用当前池行（历史日期时池行即该日数据，原因同样正确）
+                    boardGroups = buildGroupsFromPoolRows();
+                    boardGroupsRaw = null;
+                    intradayGroupVersion = ztVersion;
+                } else {
+                    // 回到同花顺题材：强制重新读缓存/接口
+                    boardGroups = null;
+                    fetchBoardGroup(true);
+                }
+                scheduleZtClassifyRender();
+            });
         }
 
         /** 签名变化才重建面板 DOM（避免 MutationObserver 反复写 DOM） */
@@ -2712,11 +2804,18 @@
                     }
                 }
             }
-            // 盘中实时池行增加/变化时重建题材分组，避免使用上一次的旧分类
-            if (isTradingSession(bjToday()) && intradayGroupVersion !== ztVersion) {
+            // 「原因分类」模式：盘中实时池行增加/变化时重建题材分组，避免使用上一次的旧分类
+            if (state.reasonMode && isTradingSession(bjToday()) && intradayGroupVersion !== ztVersion) {
                 boardGroups = buildGroupsFromPoolRows();
+                boardGroupsRaw = null;
                 boardVersion++;
                 intradayGroupVersion = ztVersion;
+            }
+            // TODO84 同花顺题材模式：池行变化时用原始接口分组重过滤（不重新请求接口）
+            if (!state.reasonMode && boardGroupsRaw && boardFilteredVersion !== ztVersion) {
+                boardGroups = filterBoardGroupsByPool(boardGroupsRaw, ztCodes);
+                boardFilteredVersion = ztVersion;
+                boardVersion++;
             }
             var sig = ztVersion + '|' + boardVersion + '|' + state.theme
                 + '|' + state.sortKey + '|' + state.sortDesc + '|' + (ztDate || '');
@@ -2730,27 +2829,35 @@
             state.panel.querySelector('.zt-cls-main').innerHTML = mainHtml(clsNow);
         }
 
-        /** 主动拉取题材分类（盘中直接用实时涨停池原因分组，不读/不写 board_group_data 缓存） */
+        /**
+         * 主动拉取题材分类。
+         * TODO84 数据源规则：默认走 board_group_data 同花顺题材接口（当日16点前接口返回
+         * 上一交易日数据，按 filterBoardGroupsByPool 规则对当前池过滤后使用）；
+         * 开启「原因分类」开关后盘中改用实时涨停池 reason_type 分组（TODO69 原行为）。
+         */
         function fetchBoardGroup(force) {
             var today = bjToday();
             var intraday = isTradingSession(today);
             var date = ztDate || (intraday ? today : findCachedDate('zt_cls_board_v2_')) || today;
             if (!ztDate && date && date <= today) ztDate = date;
-            // 盘中分组只跟随涨停池行版本重建；重复调用不能递增版本，否则 observer 会死循环
-            if (intraday) {
+            // 仅「原因分类」模式盘中按实时池行重建分组；重复调用不能递增版本，否则 observer 死循环
+            if (intraday && state.reasonMode) {
                 if (!force && boardFetchedDate === today && intradayGroupVersion === ztVersion && boardGroups) return;
                 boardGroups = buildGroupsFromPoolRows();
+                boardGroupsRaw = null;
                 boardVersion++;
                 intradayGroupVersion = ztVersion;
                 boardFetchedDate = today;
                 scheduleZtClassifyRender();
                 return;
             }
-            if (!force && boardFetchedDate === date) return;
+            if (!force && boardFetchedDate === date && boardGroups) return;
             // 先读本机缓存：历史已收盘日长期复用；当日 TTL 内复用，避免重复请求
             var cached = force ? null : cacheRead('zt_cls_board_v2_', date);
             if (cached && cached.groups) {
-                boardGroups = { groups: cached.groups, byCode: cached.byCode || Object.create(null) };
+                boardGroupsRaw = { groups: cached.groups, byCode: cached.byCode || Object.create(null) };
+                boardGroups = filterBoardGroupsByPool(boardGroupsRaw, ztCodes);
+                boardFilteredVersion = ztVersion;
                 boardVersion++;
                 boardFetchedDate = date;
                 scheduleZtClassifyRender();
@@ -2763,7 +2870,9 @@
                 .then(function (payload) {
                     var parsed = parseBoardGroup(payload);
                     if (parsed.groups.length) {
-                        boardGroups = parsed;
+                        boardGroupsRaw = parsed;
+                        boardGroups = filterBoardGroupsByPool(parsed, ztCodes);
+                        boardFilteredVersion = ztVersion;
                         boardVersion++;
                         cacheWrite('zt_cls_board_v2_', date,
                             { groups: parsed.groups, byCode: parsed.byCode });
@@ -2820,6 +2929,22 @@
             switchOriginalTab: switchOriginalTab,
             isActive: function () { return state.active; },
             theme: function () { return state.theme; },
+            /** TODO84：原因分类开关诊断/单测入口 */
+            stateReasonMode: function () { return state.reasonMode; },
+            setStateReasonMode: function (v) {
+                state.reasonMode = v ? 1 : 0;
+                try { lsSet('zt_cls_reason_mode_v1', state.reasonMode ? '1' : ''); } catch (eIgn) { /* 忽略 */ }
+                boardFetchedDate = '';
+                boardVersion++;
+                if (state.reasonMode) {
+                    boardGroups = buildGroupsFromPoolRows();
+                    boardGroupsRaw = null;
+                    intradayGroupVersion = ztVersion;
+                } else {
+                    boardGroups = null;
+                    fetchBoardGroup(true);
+                }
+            },
             /** 数据到货后强制重建，避免渲染签名未变化留下空面板 */
             forceRender: function () { state.sig = ''; render(); },
             /** 再次进入涨停强度时复位到涨停池：隐藏分类面板、清交互标记、切回原站涨停池 */
@@ -3143,6 +3268,9 @@
         + '<div class="zt-pf-row"><span class="zt-pf-label">间隔秒数</span>'
         + '<input class="zt-pf-in zt-pf-num" data-k="intervalSec" type="number" min="0">'
         + '<i>0=预警变化实时刷新；30=最小间隔30秒（默认）</i></div>'
+        + '<div class="zt-pf-row"><span class="zt-pf-label">预警轮询间隔</span>'
+        + '<input class="zt-pf-in zt-pf-num" data-k="warnPollSec" type="number" min="5">'
+        + '<i>秒；原站固定5秒轮询打板预警接口，此处≥5可调大降低请求频率（默认5）</i></div>'
         + '<div class="zt-pf-hint">刷新条件：页面可见 + 预警数据变化 + 间隔满足（从变化开始计时）。'
         + '页面不可见时变化照常记录，切回可见且间隔已满足时补刷1次；不可见期间无新变化则不刷新。</div>'
         + '<div class="zt-fd-foot"><button class="zt-fd-apply zt-set-save">保存</button>'
@@ -3169,6 +3297,8 @@
             }
             var inp = dialog.querySelector('input[data-k="intervalSec"]');
             if (inp) inp.value = s.intervalSec;
+            var wp = dialog.querySelector('input[data-k="warnPollSec"]');
+            if (wp) wp.value = s.warnPollSec;
         }
         /** 读取控件 → 存储 */
         function collect() {
@@ -3179,9 +3309,11 @@
             }
             var sec = parseInt((dialog.querySelector('input[data-k="intervalSec"]') || {}).value, 10);
             if (isNaN(sec) || sec < 0) sec = 0;
+            var wp = parseInt((dialog.querySelector('input[data-k="warnPollSec"]') || {}).value, 10);
+            if (isNaN(wp) || wp < 5) wp = 5;
             try {
                 localStorage.setItem(REFRESH_SETTINGS_KEY,
-                    JSON.stringify({ refreshEnabled: enabled, intervalSec: sec }));
+                    JSON.stringify({ refreshEnabled: enabled, intervalSec: sec, warnPollSec: wp }));
             } catch (e) { /* 存储失败保持内存默认 */ }
         }
         function close(save) {
@@ -3354,7 +3486,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', function () {
-        dbg('adapter v131 loaded, href=' + location.href);
+        dbg('adapter v132 loaded, href=' + location.href);
         // TODO80 手机端 iframe 高度兜底：stock 应用手机 flex column 布局下 main-content 无显式
         // 高度，#page-ztfocus 的 height:100% 解析失败 → iframe 退回 HTML 默认 150px（视觉空白）。
         // 直接向同源父文档注入 min-height 兜底样式，不依赖 stock/index.html 的缓存更新。
@@ -3379,7 +3511,7 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=82';
+        link.href = 'vendor/zt_ui_override.css?v=83';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -3495,6 +3627,9 @@
             boardCacheSettled: ZtClassify.boardCacheSettled,
             isTradingSession: ZtClassify.isTradingSession,
             buildGroupsFromPoolRows: ZtClassify.buildGroupsFromPoolRows,
+            filterBoardGroupsByPool: filterBoardGroupsByPool,
+            reasonMode: function () { return ZtClassify.stateReasonMode(); },
+            setReasonMode: function (v) { ZtClassify.setStateReasonMode(v); },
             groups: function () { return boardGroups ? boardGroups.groups : []; },
             byCode: function () { return boardGroups ? boardGroups.byCode : null; },
             ztCodes: function () { return ztCodes.slice(); },
@@ -3507,7 +3642,9 @@
                 ztDate = date || '';
                 ztCodes = (codes || []).slice();
                 ztVersion++;
-                boardGroups = parseBoardGroup(payload || {});
+                boardGroupsRaw = parseBoardGroup(payload || {});
+                boardGroups = filterBoardGroupsByPool(boardGroupsRaw, ztCodes);
+                boardFilteredVersion = ztVersion;
                 boardVersion++;
                 boardFetchedDate = ztDate;
                 ZtClassify.sync();
