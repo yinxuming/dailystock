@@ -4,7 +4,7 @@ const vm = require('vm');
 const path = require('path');
 
 const CODE = fs.readFileSync(path.join(__dirname, '..', 'vendor', 'zt_proxy_adapter.js'), 'utf8');
-const CSS = fs.readFileSync(path.join(__dirname, '..', 'vendor', 'zt_ui_override.css'), 'utf8');
+const CSS = fs.readFileSync(path.join(__dirname, '..', 'vendor', 'zt_ui_override.css'), 'utf8').replace(/\r\n/g, '\n');  // 工作区 CRLF→LF，多行断言不受换行符影响
 let passed = 0, failed = 0;
 function assert(name, ok) {
     if (ok) { passed++; console.log('PASS ' + name); }
@@ -77,10 +77,11 @@ assert('分类缓存使用 v2 键且写入受16点门槛约束',
     CODE.indexOf("cacheRead('zt_cls_board_v2_', date)") >= 0
     && CODE.indexOf("cacheWrite('zt_cls_board_v2_', date,") >= 0
     && CODE.indexOf('!boardCacheSettled(date)) return;') >= 0);
-assert('rank 接口走代理（无 CORS 头，必须代理）', (() => {
+// TODO84：ozone rank 接口实测已开放 CORS（动态回显 Origin），改为直连不再走代理
+assert('rank 接口直连不改写（TODO84 CORS 放行）', (() => {
     const xhr = new ctx.XMLHttpRequest();
     xhr.open('GET', 'https://ozone.10jqka.com.cn/open/api/draw_lots/v1/rank/board_group_data?date=20261204');
-    return xhr.lastUrl.indexOf('/proxy?target=') > 0 && xhr.lastUrl.indexOf('board_group_data') > 0;
+    return xhr.lastUrl.indexOf('/proxy?target=') < 0 && xhr.lastUrl.indexOf('board_group_data') > 0;
 })());
 
 // ---------- parseBoardGroup ----------
@@ -222,27 +223,137 @@ assert('外壳嵌入层 iframe 不再产生基线滚动',
     && PARENT_CSS.indexOf('vertical-align: top;') >= 0);
 assert('嵌入式涨停聚焦中间层禁止滚动',
     PARENT_CSS.indexOf('body.embedded:has(#page-ztfocus.active)') >= 0);
-assert('父应用加载新版 zt.css', PARENT_HTML.indexOf('zt_focus/zt.css?v=3') >= 0);
+assert('父应用加载新版 zt.css', PARENT_HTML.indexOf('zt_focus/zt.css?v=6') >= 0);
 assert('切回涨停强度时通知子页复位到涨停池',
     RENDER_JS.indexOf("dailystock:ztfocus:activate") >= 0
     && CODE.indexOf("e.data.type === 'dailystock:ztfocus:activate'") >= 0
     && CODE.indexOf('resetToDefault: function ()') >= 0);
-assert('父应用加载新版 zt_render.js', PARENT_HTML.indexOf('zt_focus/zt_render.js?v=3') >= 0);
-assert('涨停池首屏请求提升到 limit=200',
+assert('父应用加载新版 zt_render.js', PARENT_HTML.indexOf('zt_focus/zt_render.js?v=4') >= 0);
+// TODO76：范围扩大到全部 /dataapi/limit_up/ 下带 limit=15 的接口（不再限定 limit_up_pool）
+assert('池接口首屏请求提升到 limit=200',
     CODE.indexOf('function boostZtPoolLimit(url)') >= 0
-    && CODE.indexOf("/dataapi\\/limit_up\\/limit_up_pool/.test(url)") >= 0
+    && CODE.indexOf("/dataapi\\/limit_up\\//.test(url)") >= 0
     && CODE.indexOf("'$1200'") >= 0);
 assert('涨停池内层滚动触底转发给原站分页',
     CODE.indexOf('function bindOriginalTableScroll()') >= 0
     && CODE.indexOf('bindOriginalTableScroll();') >= 0
     && CODE.indexOf('document.dispatchEvent(evt)') >= 0);
-assert('自建 tab 顺序为涨停池→涨停分类→原站四池',
-    CODE.indexOf("var TAB_LABELS = ['涨停池', '涨停分类', '冲刺涨停', '连板池', '炸板池', '跌停池'];") >= 0
-    && CODE.indexOf("var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];") >= 0);
+// TODO85/v139：自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池（追踪插在分类后）
+assert('自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池',
+    CODE.indexOf("var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池'];") >= 0
+    && CODE.indexOf("var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];") >= 0
+    && CODE.indexOf('var vIdx = idx > 2 ? idx - 1 : idx;') >= 0);
 assert('点击涨停分类走新下标 1', CODE.indexOf('if (idx === 1) { activate(); return; }') >= 0);
+// TODO81：路由切换不再清 state.active（手机端重渲染会把激活中的分类退回涨停池）；
+// v139：默认进入涨停池守卫需同时尊重追踪激活态
 assert('进入涨停强度默认选中涨停池',
     /markTab\(0\);\s*switchOriginalTab\(0\);\s*\}, 120\);/.test(CODE)
-    && /bar\.__ztRestored = false;\s*state\.active = false;\s*state\.panel = null;/.test(CODE));
+    && CODE.indexOf('bar.__ztRestored = false;') >= 0
+    && CODE.indexOf('(window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive())) return;') >= 0);
+
+// ---------- v139 涨停追踪四项反馈回归 ----------
+assert('点击追踪走 idx=2 分支且与分类互斥（先 deactivate 再 toggle）',
+    CODE.indexOf('if (idx === 2) {') >= 0
+    && CODE.indexOf('window.__ZT_TRACK__.toggle();') >= 0
+    && CODE.indexOf('if (idx === 1) { activate(); return; }') >= 0);
+assert('追踪激活时 ensureTab 保持追踪高亮（markTab(2)）',
+    /} else if \(trackActive\) \{\s*\/\/ TODO85：追踪激活时保持追踪高亮（bar 重建后不丢）\s*markTab\(2\);/.test(CODE));
+assert('追踪分类按+号拆分原因且空归其他',
+    CODE.indexOf("reason.split('+').map(function (s) { return String(s || '').trim(); })") >= 0);
+assert('追踪表头/行完全复用分类样式类（zt-cls-row/zt-cls-nav/zt-cls-head-row）',
+    CODE.indexOf("'<div class=\"zt-cls-row zt-track-grid\">'") >= 0
+    && CODE.indexOf("'<span class=\"zt-cls-nav\"><i></i><i class=\"' + cls + '\"></i></span>'") >= 0
+    && CODE.indexOf('zt-cls-head-row zt-track-grid') >= 0);
+
+// ---------- v141 涨停追踪第二批反馈回归 ----------
+assert('列头 sticky top 动态适配为分类/追踪共享实现（各调用一次）',
+    CODE.indexOf('function watchHeadStickyTop(headScroll)') >= 0
+    && (CODE.match(/watchHeadStickyTop\(headScroll\);/g) || []).length === 2);
+assert('搜索建议 input 事件委托到 panel（直绑节点随 render 重建丢失）',
+    CODE.indexOf("p.addEventListener('input'") >= 0
+    && CODE.indexOf("search.addEventListener('input'") < 0);
+assert('涨停原因列支持点击表头排序',
+    CODE.indexOf('reason: function (a, b)') >= 0
+    && CODE.indexOf("headCell('reason', '涨停原因')") >= 0);
+assert('追踪分页按钮暗色主题（非白底）',
+    (() => { const i = CSS.indexOf('.zt-track-pager button'); return i >= 0 && CSS.slice(i, i + 300).indexOf('#1e293b') >= 0; })());
+
+// ---------- v142 涨停追踪手机版搜索恢复回归 ----------
+assert('移动端搜索框不再 display:none（恢复手机版搜索可用性）',
+    CSS.indexOf('.zt-track-search-wrap { display: none !important; }') < 0
+    && CSS.indexOf('position: sticky !important;\n        left: 0;') >= 0);
+assert('移动端搜索框钉在 chips 横滑区左缘且背景与 side 一致（chips 不穿透）',
+    (() => { const i = CSS.indexOf('.zt-track-search-wrap {\n        position: sticky'); const j = CSS.indexOf('#12161f', i); return i >= 0 && j >= 0 && j < i + 400; })());
+assert('移动端建议下拉脱离窄搜索框宽度（v146 fixed 定位 + 固定宽不截断）',
+    /\.zt-track-sugg \{ position: fixed !important; width: 4\.8rem; max-width: calc\(100vw/.test(CSS));
+
+// ---------- v143 追踪态点其他 tab 无响应回归（v130 分类态同类问题） ----------
+assert('短路守卫扩展到追踪态（!trackActive，v130 !state.active 同源）',
+    /if \(idx > 2 && !state\.active && !trackActive\s*&& refreshPoolTabIfCurrent\(TAB_VALUES\[vIdx\]\)\) return;/.test(CODE));
+assert('离开追踪前先记录激活态，池 tab 分支 hide 恢复原表（activate 内已互斥）',
+    CODE.indexOf('var trackActive = window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive();') >= 0
+    && CODE.indexOf('var trackActive') < CODE.indexOf('refreshPoolTabIfCurrent(TAB_VALUES[vIdx])')
+    && /if \(trackActive\) window\.__ZT_TRACK__\.hide\(\);\s*deactivate\(\);/.test(CODE));
+assert('原站池下标→自建 tab 高亮索引偏移（v139 插入追踪 tab 遗留修复）',
+    (CODE.match(/markTab\(idx > 0 \? idx \+ 1 : 0\);/g) || []).length === 2);
+
+// ---------- v144 分类多时左右滚动互串回归 ----------
+assert('PC 左侧分类列 sticky 限高独立纵滚（复用 --zt-sticky-top）',
+    (() => { const i = CSS.indexOf('.zt-cls-side {', CSS.indexOf('/* 左侧题材分类列')); const b = CSS.slice(i, i + 600);
+        return i >= 0 && b.indexOf('position: sticky') >= 0 && b.indexOf('overflow-y: auto') >= 0
+            && b.indexOf('max-height: calc(100vh - var(--zt-sticky-top') >= 0; })());
+assert('PC 右侧列表限高独立纵滚（在右侧滚轮滚股票列表而非页面/左侧）',
+    (() => { const i = CSS.indexOf('.zt-cls-main {', CSS.indexOf('/* 右侧主区：v144')); const b = CSS.slice(i, i + 400);
+        return i >= 0 && b.indexOf('overflow-y: auto') >= 0 && b.indexOf('max-height: calc(100vh') >= 0; })());
+assert('手机端回退 PC 的 sticky/限高（chips 横滑+列表随页面滚不受影响）',
+    /\.zt-cls-side \{[\s\S]{0,500}position: static !important;[\s\S]{0,200}max-height: none !important;/.test(CSS)
+    && /\.zt-cls-main \{[\s\S]{0,300}max-height: none !important;[\s\S]{0,120}overflow-y: visible !important;/.test(CSS));
+assert('吸顶实测值写入 CSS 变量供左右两列共用',
+    CODE.indexOf("document.documentElement.style.setProperty('--zt-sticky-top', top + 'px')") >= 0);
+assert('分类点击不再 scrollIntoView 滚页面，改为手动滚左侧容器+右侧回第1条',
+    CODE.indexOf("on.scrollIntoView({ block: 'nearest' })") < 0
+    && CODE.indexOf('side.scrollTop += ir.top - sr.top - 2') >= 0
+    && CODE.indexOf('main.scrollTop = 0;') >= 0);
+
+// ---------- v145 左侧分类回顶按钮回归 ----------
+assert('回顶按钮在 panel 级渲染且滚动阈值 200px 切换显示（非 side 内）',
+    CODE.indexOf("'<div class=\"zt-track-backtop\" title=\"回到分类列表顶部\">↑ 顶部</div>'") >= 0
+    && (CODE.match(/scrollTop > 200/g) || []).length === 2
+    && CODE.indexOf("html += '<div class=\"zt-track-backtop\"") < 0);
+assert('回顶按钮点击走 panel 委托且滚动侧栏到顶部',
+    CODE.indexOf("e.target.closest('.zt-track-backtop')") >= 0
+    && CODE.indexOf('sideWrap.scrollTop = 0;') >= 0);
+assert('侧栏滚动监听幂等绑定（__ztBacktopBound 守卫）',
+    CODE.indexOf('sideEl.__ztBacktopBound') >= 0);
+assert('PC 回顶按钮 absolute 钉侧栏右上角、手机端隐藏',
+    /\.zt-track-backtop \{[\s\S]{0,400}position: absolute;[\s\S]{0,300}background: rgba\(30, 41, 59/.test(CSS)
+    && /\.zt-track-backtop \{ display: none !important; \}/.test(CSS)
+    && /\.zt-cls-panel \{[\s\S]{0,200}position: relative;/.test(CSS));
+
+// ---------- v146 手机搜索建议被 overflow 裁剪修复 ----------
+assert('手机端建议下拉 fixed 脱离 overflow 裁剪（去掉 left/right !important）',
+    /\.zt-track-sugg \{ position: fixed !important; width: 4\.8rem;/.test(CSS)
+    && CSS.indexOf('.zt-track-sugg { left: 0 !important; right: auto !important;') < 0);
+assert('建议显示时按搜索框视口矩形动态定位（PC absolute 不动）',
+    CODE.indexOf("getComputedStyle(sugg).position === 'fixed'") >= 0
+    && CODE.indexOf('sugg.style.left = Math.round(sr.left)') >= 0);
+assert('建议下拉靠近屏幕底部时向上翻转（避免超出视口）',
+    CODE.indexOf('sr.bottom + 2 + sh > window.innerHeight') >= 0
+    && CODE.indexOf('Math.round(sr.top - sh - 2)') >= 0);
+assert('adapter 启动日志版本动态解析（杜绝写死版本误导排查）',
+    CODE.indexOf("__selfV.split('?v=')[1]") >= 0 && CODE.indexOf('adapter v141 loaded') < 0);
+
+// ---------- v148 日期 hover 提示回归 ----------
+assert('视图模型生成完整日期与近10日/近1年日期列表（含 YYYY-MM-DD 格式化）',
+    CODE.indexOf('function fmtDate(n)') >= 0
+    && CODE.indexOf("datesAll.push(fmtDate(dates[i]))") >= 0
+    && CODE.indexOf("if (dates[i] >= cutoff) dates10.push(fmtDate(dates[i]))") >= 0
+    && CODE.indexOf('d0Full: fmtDate(d0), dates10Text: dates10.join') >= 0);
+assert('最近涨停/近10日/近1年三列 title 提示（次数与日期列表口径一致）',
+    CODE.indexOf('title="\' + esc(v.d0Full)') >= 0
+    && CODE.indexOf('title="近10日涨停日期：') >= 0
+    && CODE.indexOf('title="近1年涨停日期：') >= 0
+    && CODE.indexOf('c10: dates10.length') >= 0);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

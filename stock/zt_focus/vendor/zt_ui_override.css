@@ -450,7 +450,12 @@ body.zt-fenshi-open .zt-mini-strip {
         align-items: center;
         width: 100% !important;
         box-sizing: border-box !important;  /* TODO81：vendor 作用域 content-box 下 width:100%+padding 溢出父级 16px，撑破整页出现横向滚动 */
+        /* v144：PC 的 sticky 独立纵滚在手机端必须回退，否则 chips 横滑被钉死 */
+        position: static !important;
+        top: auto !important;
+        max-height: none !important;
         overflow-x: auto !important;
+        overflow-y: hidden !important;
         -webkit-overflow-scrolling: touch;
         border-right: none !important;
         border-bottom: 1px solid #30363d;
@@ -465,9 +470,31 @@ body.zt-fenshi-open .zt-mini-strip {
     .zt-cls-main {
         width: 100% !important;
         box-sizing: border-box !important;  /* TODO81：同上，修 16px 溢出 */
+        /* v144：手机端列表仍随页面纵滚，回退 PC 的限高独立纵滚 */
+        max-height: none !important;
         overflow-x: auto !important;
+        overflow-y: visible !important;
         -webkit-overflow-scrolling: touch;
     }
+    /* v142：移动端恢复搜索框（此前 display:none 导致手机版"搜索完全不可用"）——
+       .zt-cls-side 是横向 chips 滚动容器，搜索框用 position:sticky; left:0 钉在
+       滚动区左缘，chips 从其右侧滑过；背景必须与 side 一致，否则 chips 从底部穿透。
+       点击建议复用 panel 级 data-theme 委托：选中分类 chip 滚进可视区 + 右侧刷新 */
+    .zt-track-search-wrap {
+        position: sticky !important;
+        left: 0;
+        z-index: 3;
+        flex: 0 0 2.6rem !important;
+        background: #12161f;
+        border-right: 1px solid #30363d;
+    }
+    .zt-track-search { font-size: .24rem; padding: .1rem .08rem; }
+    /* v145：手机端分类是横向 chips，无纵向滚动，回顶按钮无意义 */
+    .zt-track-backtop { display: none !important; }
+    /* v146：建议下拉改为 fixed 脱离 chips 横滑容器的 overflow-y:hidden 裁剪——
+       原 absolute top:100% 落在侧栏可视区下方被裁掉（DOM 有内容但完全看不见）；
+       left/top 由 adapter 按搜索框实时位置写入 inline style（此处不能 !important 覆盖） */
+    .zt-track-sugg { position: fixed !important; width: 4.8rem; max-width: calc(100vw - .24rem); }
     /* TODO82 问题4已回退：手机端恢复 .swiper-fenshi slide 后 swiper 横滑被抢占
        （列表无法横向滚动），记录为已知问题（见 涨停聚焦功能与实现.md 开头），重构再解 */
 
@@ -1015,16 +1042,26 @@ body.zt-fenshi-open .zt-mini-strip {
 /* 面板：左右布局，替换隐藏后的原表格区域 */
 .zt-cls-panel {
     display: flex;
+    position: relative;   /* v147：回顶按钮 absolute 定位基准 */
     min-height: 8rem;
     margin: 0 0 .2rem .32rem;
     overflow: visible;
     border-top: 1px solid #f0f0f0;
 }
 
-/* 左侧题材分类列 */
+/* 左侧题材分类列
+   v144：分类原因很多时（追踪可达数千组）必须独立纵向滚动——否则侧栏把面板撑得极高，
+   点击深处分类的 scrollIntoView 会滚页面，把右侧列表顶出视口（只剩 sticky 表头）。
+   sticky top 与右侧列头共用 watchHeadStickyTop 实测写入的 --zt-sticky-top。 */
 .zt-cls-side {
     flex: 0 0 3.6rem;
-    overflow: visible;
+    position: sticky;
+    top: var(--zt-sticky-top, 95px);
+    align-self: flex-start;
+    max-height: calc(100vh - var(--zt-sticky-top, 95px) - .2rem);
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
     border-right: 1px solid #f0f0f0;
     background: #fafafa;
 }
@@ -1055,11 +1092,15 @@ body.zt-fenshi-open .zt-mini-strip {
     font-weight: 600;
 }
 
-/* 右侧主区：仅横向滚动；纵向随页面整体滚动（与原站涨停池一致，可上滚隐藏上方卡片） */
+/* 右侧主区：v144 改为独立纵向滚动（限高=视口-吸顶偏移-标题/列头），
+   与左侧分类列互不牵连：在右侧滚轮滚的是股票列表，且切分类后 scrollTop=0 展示第1条。
+   限高用 max-height：行少时按内容收缩，不产生空白；行多时容器内滚动。 */
 .zt-cls-main {
     flex: 1;
     overflow-x: auto;
-    overflow-y: hidden;
+    overflow-y: auto;
+    max-height: calc(100vh - var(--zt-sticky-top, 95px) - 1.5rem);
+    -webkit-overflow-scrolling: touch;
     padding: 0 .16rem;
 }
 
@@ -1098,6 +1139,106 @@ body.zt-fenshi-open .zt-mini-strip {
     text-decoration: none;
     cursor: pointer;
 }
+
+/* ===== TODO85 涨停追踪（复用 zt-cls-panel 面板骨架、zt-cls-head-row/zt-cls-row
+   列头与行样式、zt-cls-nav 排序箭头——颜色/间距/字号完全继承分类，仅列模板不同） ===== */
+.zt-track-grid {
+    display: grid !important;
+    /* v140：仿分类 zt-cls-head-wide——width:100% + 原因列 minmax 弹性吃掉剩余宽度，
+       PC 端撑满右侧不留白；窄屏按 min-width 横向滚动而非挤压 */
+    grid-template-columns: 2rem 1.5rem minmax(2.6rem, 2fr) 1.5rem 1.5rem 1.5rem 1.5rem 2rem 2rem 1.5rem !important;
+    min-width: 12rem;
+    width: 100%;
+}
+.zt-track-grid > div[data-sort] { cursor: pointer; }
+.zt-track-reason {
+    white-space: normal !important;
+    word-break: break-all;
+    line-height: .26rem;
+    text-align: left !important;
+}
+.zt-track-empty { padding: .6rem 0; text-align: center; color: #999; font-size: .22rem; }
+.zt-track-date { font-style: normal; font-size: .18rem; color: #999; margin-left: .12rem; }
+.zt-track-pager {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: .2rem;
+    padding: .2rem 0;
+}
+.zt-track-pager button {
+    padding: .06rem .24rem;
+    border: 1px solid #334155;
+    background: #1e293b;   /* v141：暗色主题化，白底按钮不符合深色页面 */
+    border-radius: .06rem;
+    cursor: pointer;
+    font-size: .2rem;
+    color: #e2e8f0;
+}
+.zt-track-pager button:disabled { opacity: .4; cursor: not-allowed; }
+.zt-track-pager span { font-size: .2rem; color: #94a3b8; }
+/* v147 左侧分类列表回顶按钮：panel 级 absolute 钉在侧栏右上角，
+   不随分类列表滚动（side 内 sticky bottom 在 5861 项长列表下位置飘忽） */
+.zt-track-backtop {
+    display: none;
+    position: absolute;
+    top: .12rem;
+    left: 2.2rem;
+    z-index: 5;
+    width: 1.2rem;
+    padding: .08rem 0;
+    margin-top: 0;
+    border: 1px solid #475569;
+    border-radius: .3rem;
+    background: rgba(30, 41, 59, .96);
+    color: #e2e8f0;
+    font-size: .2rem;
+    text-align: center;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .5);
+}
+.zt-track-backtop.show { display: block; }
+.zt-track-backtop:hover { background: #334155; }
+/* PC 左侧分类列：搜索框 + 搜索建议（v140：暗色主题化——页面为深色底，
+   此前未写背景导致 input 默认白底刺眼） */
+.zt-track-search-wrap { position: relative; padding: .1rem .12rem; }
+.zt-track-search {
+    width: 100%;
+    box-sizing: border-box;
+    padding: .08rem .12rem;
+    border: 1px solid #334155;
+    border-radius: .08rem;
+    font-size: .2rem;
+    outline: none;
+    background: #1e293b;
+    color: #e2e8f0;
+}
+.zt-track-search::placeholder { color: #64748b; }
+.zt-track-sugg {
+    display: none;
+    position: absolute;
+    left: .12rem;
+    right: .12rem;
+    top: 100%;
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: .08rem;
+    box-shadow: 0 .04rem .12rem rgba(0, 0, 0, .4);
+    z-index: 30;
+    max-height: 4.5rem;
+    overflow-y: auto;
+}
+.zt-track-sugg > div {
+    padding: .08rem .14rem;
+    font-size: .2rem;
+    color: #e2e8f0;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.zt-track-sugg > div:hover { background: #334155; }
+.zt-track-sugg-none { color: #999 !important; cursor: default !important; }
 
 /* 表头/行：14 列，列序与列宽按原站涨停池（2.05/4.5/2.5/1.68rem），
    涨停原因列用 1fr 吃掉剩余宽度撑满右侧；窄屏横向滚动而非挤压 */

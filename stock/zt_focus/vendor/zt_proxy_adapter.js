@@ -2198,7 +2198,7 @@
      */
     var ZtClassify = (function () {
         // 自建 tab 栏标签：涨停池为首位并作为默认页，涨停分类放在涨停池后面；原站栏整体隐藏
-        var TAB_LABELS = ['涨停池', '涨停分类', '冲刺涨停', '连板池', '炸板池', '跌停池'];
+        var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池'];
         // 原站池类型值：直接调用 TabPanel.handleTabClick(value)，避免隐藏 DOM 后模拟点击失效
         // 涨停分类无原站池类型（空串），其余按下标与原站 tabList 对应
         // TODO74：声明提升到适配器外层作用域，供 ZtClassify 与盘中定时刷新 triggerDataRefresh 共用
@@ -2516,7 +2516,9 @@
             vm = vm && vm.__vue__;
             if (vm && typeof vm.handleTabClick === 'function') {
                 vm.handleTabClick(TAB_VALUES[idx]);
-                markTab(idx);
+                // v143：idx 是原站池下标（0..5），自建栏在 idx=2 插了「涨停追踪」，
+                // 池 tab 高亮必须偏移一位（v139 加追踪 tab 时漏改：点冲刺涨停高亮到追踪）
+                markTab(idx > 0 ? idx + 1 : 0);
                 return;
             }
             // 兜底：找不到 TabPanel 组件时退回父组件方法，保证数据切换不中断
@@ -2524,7 +2526,7 @@
             vm = box && box.__vue__;
             if (vm && typeof vm.handleTabClick === 'function') {
                 vm.handleTabClick(TAB_VALUES[idx]);
-                markTab(idx);
+                markTab(idx > 0 ? idx + 1 : 0);
             }
         }
 
@@ -2567,10 +2569,25 @@
                     // 进入分类前的池（nowType 未变），refreshPoolTabIfCurrent 会误判"当前池
                     // =目标池"而直接 return，跳过 deactivate 导致面板不退出、列表不恢复
                     // （用户反馈"点涨停池无反应，点冲刺后再点才有反应"根因）
-                    if (idx !== 1 && !state.active && refreshPoolTabIfCurrent(TAB_VALUES[idx])) return;
+                    // v143：追踪面板同理（state.active=false 但追踪在接管原表），
+                    // 且退出追踪必须调 ZtTrack.hide() 恢复原表——deactivate() 只管分类面板。
+                    var trackActive = window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive();
+                    // idx=1 由 activate() 内部既有互斥逻辑收尾，无需重复 hide
                     if (idx === 1) { activate(); return; }
+                    // TODO85：涨停追踪面板（不切池、隐藏原表，与分类面板互斥）
+                    if (idx === 2) {
+                        deactivate();
+                        window.__ZT_TRACK__.toggle();
+                        return;
+                    }
+                    // TAB_LABELS 比 TAB_VALUES 多"分类/追踪"两个自建项（idx1/2），
+                    // 池 tab 需映射到 TAB_VALUES 真实下标：idx3+ → idx-1
+                    var vIdx = idx > 2 ? idx - 1 : idx;
+                    if (idx > 2 && !state.active && !trackActive
+                        && refreshPoolTabIfCurrent(TAB_VALUES[vIdx])) return;
+                    if (trackActive) window.__ZT_TRACK__.hide();
                     deactivate();
-                    switchOriginalTab(idx);
+                    switchOriginalTab(vIdx);
                 });
                 top.insertBefore(bar, origBar || top.firstChild);
             }
@@ -2578,13 +2595,17 @@
             if (origBar) origBar.style.display = 'none';
             state.bar = bar;
             state.tab = bar.children[0];
-            if (!state.active) {
-                // 未激活分类时跟随原站选中 tab 高亮
+            var trackActive = window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive();
+            if (!state.active && !trackActive) {
+                // 未激活分类/追踪时跟随原站选中 tab 高亮
                 var sel = origBar ? origBar.querySelector('.tab-item.select') : null;
                 var selText = sel ? String(sel.textContent || '').trim() : '涨停池';
                 for (var k2 = 0; k2 < bar.children.length; k2++) {
                     bar.children[k2].classList.toggle('on', TAB_LABELS[k2] === selText);
                 }
+            } else if (trackActive) {
+                // TODO85：追踪激活时保持追踪高亮（bar 重建后不丢）
+                markTab(2);
             } else {
                 // TODO81：bar 重建后保持分类激活态高亮（面板显示由 sync 守卫维持）
                 markTab(1);
@@ -2593,7 +2614,8 @@
             if (!bar.__ztRestored && origBar && origBar.querySelectorAll('.tab-item').length) {
                 bar.__ztRestored = true;
                 setTimeout(function () {
-                    if (!document.contains(bar) || state.userInteracted || state.active) return;
+                    if (!document.contains(bar) || state.userInteracted || state.active
+                        || (window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive())) return;
                     deactivate();
                     markTab(0);
                     switchOriginalTab(0);
@@ -2666,29 +2688,13 @@
                 headScroll.scrollLeft = main.scrollLeft;
                 syncing = false;
             }, { passive: true });
-            var lastTop = -1;
-            function updateTop() {
-                var maxBottom = 0;
-                var cands = document.querySelectorAll('.fix-wrapper, .stcokList-box .select-wrapper-top');
-                for (var i = 0; i < cands.length; i++) {
-                    var cs = getComputedStyle(cands[i]);
-                    if (cs.position !== 'fixed') continue;
-                    var b = cands[i].getBoundingClientRect();
-                    if (b.height > 5 && b.bottom > maxBottom && b.bottom < 320) maxBottom = b.bottom;
-                }
-                var top = Math.round(maxBottom);
-                if (top !== lastTop) { lastTop = top; headScroll.style.top = top + 'px'; }
-            }
-            updateTop();
-            var topTimer = 0;
-            document.addEventListener('scroll', function () {
-                if (topTimer) return;
-                topTimer = setTimeout(function () { topTimer = 0; updateTop(); }, 200);
-            }, { passive: true });
+            // v141：吸顶 top 动态实测逻辑提取为顶层 watchHeadStickyTop（与 ZtTrack 共用）
+            watchHeadStickyTop(headScroll);
         }
 
         /** 激活：以原站当前行序为「全部」数据 → 隐藏原表 → 显示面板 → 拉分类数据 */
         function activate() {
+            if (window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive()) window.__ZT_TRACK__.hide();  // TODO85 互斥
             if (!ensureTab()) return;
             tryRestorePoolCache();   // 先复用已定型日的池缓存（当日 TTL 内也可复用）
             // 分类数据源只允许来自涨停池接口/缓存；读取当前 DOM 会把连板池/炸板池代码误当涨停池行
@@ -2919,6 +2925,7 @@
 
         return {
             sync: sync, activate: activate, deactivate: deactivate, fetchBoardGroup: fetchBoardGroup,
+            markTab: markTab,
             savePoolCache: savePoolCache, tryRestorePoolCache: tryRestorePoolCache,
             parseBoardGroup: parseBoardGroup, pickCodes: pickCodes, sortRows: sortRows,
             classifyUrl: classifyUrl, summaryImageUrl: summaryImageUrl,
@@ -3486,7 +3493,9 @@
     }
 
     document.addEventListener('DOMContentLoaded', function () {
-        dbg('adapter v132 loaded, href=' + location.href);
+        // v145：版本号从自身 script src 动态解析（此前写死 v141，v142-v145 漏更误导排查）
+        var __selfV = (document.querySelector('script[src*="zt_proxy_adapter"]') || {}).src || '';
+        dbg('adapter v' + (__selfV.split('?v=')[1] || '?') + ' loaded, href=' + location.href);
         // TODO80 手机端 iframe 高度兜底：stock 应用手机 flex column 布局下 main-content 无显式
         // 高度，#page-ztfocus 的 height:100% 解析失败 → iframe 退回 HTML 默认 150px（视觉空白）。
         // 直接向同源父文档注入 min-height 兜底样式，不依赖 stock/index.html 的缓存更新。
@@ -3511,7 +3520,7 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=83';
+        link.href = 'vendor/zt_ui_override.css?v=93';
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -3530,6 +3539,7 @@
     // 诊断入口（验证用）：池接口捕获的分时预览数据
     window.__ZT_MINI_DEBUG__ = function () { return poolPreview; };
     // 诊断/单测入口（TODO53）：筛选谓词与数据缓存
+    window.__ZT_CLS__ = ZtClassify;   // TODO85：涨停追踪互斥调用（deactivate/markTab）
     window.__ZT_FILTER_DEBUG__ = {
         matchRow: matchRow,
         decodeLb: decodeLb,
@@ -3652,3 +3662,478 @@
         }
     };
 })();
+
+/** ===== 列头 sticky top 动态适配（v141 提取共享，ZtClassify/ZtTrack 共用）=====
+ *  背景：.zt-cls-head-scroll 的 sticky top 硬编码 95px，但 vendor fixed 吸顶层高度
+ *  随机型/滚动状态变化（95/104/139px 都出现过）——top 偏小时列头吸在 fixed 层下方
+ *  被盖住，用户看到"滚动后列头消失"（涨停追踪手机版复现，同分类 v130 案例）。
+ *  修复=运行时实测 fixed 层（.fix-wrapper / .select-wrapper-top）最大底缘动态写入，
+ *  scroll 节流重测。 */
+function watchHeadStickyTop(headScroll) {
+    if (!headScroll) return;
+    var lastTop = -1;
+    function updateTop() {
+        var maxBottom = 0;
+        var cands = document.querySelectorAll('.fix-wrapper, .stcokList-box .select-wrapper-top');
+        for (var i = 0; i < cands.length; i++) {
+            var cs = getComputedStyle(cands[i]);
+            if (cs.position !== 'fixed') continue;
+            var b = cands[i].getBoundingClientRect();
+            if (b.height > 5 && b.bottom > maxBottom && b.bottom < 320) maxBottom = b.bottom;
+        }
+        var top = Math.round(maxBottom);
+        if (top !== lastTop) {
+            lastTop = top;
+            headScroll.style.top = top + 'px';
+            // v144：侧栏 sticky top / 左右两列限高与列头共用同一实测值
+            // （CSS var 挂在根元素，分类/追踪两个面板同步生效）
+            document.documentElement.style.setProperty('--zt-sticky-top', top + 'px');
+        }
+    }
+    updateTop();
+    var topTimer = 0;
+    document.addEventListener('scroll', function () {
+        if (topTimer) return;
+        topTimer = setTimeout(function () { topTimer = 0; updateTop(); }, 200);
+    }, { passive: true });
+}
+
+/** ===== TODO85 涨停追踪（ZtTrack）=====
+ *  数据：/stock/data/fupan/latest_zt_stock.json（scripts/gen_latest_zt_stock.py 生成/增量维护）
+ *        名称/流通市值/近1年涨停日期列表/最近首末涨停时间/最近封单额/封板率
+ *  原因：LatestZTReason（latest_zt_reason_type.json），reason 为空的股票不显示
+ *  交互：池 tab 栏「涨停追踪」按钮 → 面板复用 zt-cls-* 样式（左分类右列表）；
+ *        PC 左侧分类列带搜索框+搜索建议，移动端同涨停分类（chips 横滑）；
+ *        无「全部」分类；>50 条页内分页；默认最近涨停日期降序、同日按首次涨停时间升序 */
+var ZtTrack = (function () {
+    var DATA_URL = '/stock/data/fupan/latest_zt_stock.json';
+    var REASON_URL = '/stock/data/fupan/latest_zt_reason_type.json';
+    var PAGE_SIZE = 50;
+    /** HTML 转义（ZtTrack 闭包私有，与其他模块 esc 同实现） */
+    function esc(s) {
+        return String(s === null || s === undefined ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    var loaded = false, loading = false, stocks = null, dataDate = '';
+    var active = false, panel = null, prevTabIdx = 0;
+    var groups = [], curGroup = '', sortKey = 'date', sortDesc = true, page = 1;
+    /** 涨停原因映射 {code: reason}：zt_focus 是独立 iframe，stock 层的 LatestZTReason
+     *  不可见（T2 验证 sideItems=0 根因），自建加载同路径缓存 json */
+    var reasonMap = null;
+
+    function loadReasons() {
+        if (reasonMap) return Promise.resolve(reasonMap);
+        return fetch(REASON_URL, { cache: 'no-cache' })
+            .then(function (r) {
+                if (!r.ok) { console.warn('[ZT-TRACK] reason HTTP ' + r.status); return {}; }
+                return r.json();
+            })
+            .then(function (m) {
+                reasonMap = m || {};
+                console.log('[ZT-TRACK] reasonMap=' + Object.keys(reasonMap).length);
+                return reasonMap;
+            })
+            .catch(function (e) {
+                console.warn('[ZT-TRACK] reason fetch FAIL:', e && e.message);
+                reasonMap = {};
+                return reasonMap;
+            });
+    }
+    function reasonOf(code) {
+        var v = reasonMap ? reasonMap[code] : null;
+        return (v === null || v === undefined) ? '' : String(v).trim();
+    }
+
+    /** 加载缓存 json（失败提示运行生成脚本） */
+    function loadData() {
+        if (loaded) return Promise.resolve(true);
+        if (loading) return Promise.resolve(false);
+        loading = true;
+        return fetch(DATA_URL, { cache: 'no-cache' })
+            .then(function (r) {
+                if (!r.ok) { console.warn('[ZT-TRACK] stock HTTP ' + r.status); return Promise.reject(new Error('HTTP ' + r.status)); }
+                return r.json();
+            })
+            .then(function (payload) {
+                stocks = (payload && payload.s) || {};
+                dataDate = String((payload && payload.date) || '');
+                loaded = true;
+                loading = false;
+                console.log('[ZT-TRACK] stock loaded=' + Object.keys(stocks).length + ' date=' + dataDate);
+                return true;
+            })
+            .catch(function (e) {
+                loading = false;
+                console.warn('[ZT-TRACK] 缓存加载失败:', e && e.message);
+                return false;
+            });
+    }
+
+    /** yyyymmdd 数字 → YYYY-MM-DD（title 提示用完整日期） */
+    function fmtDate(n) {
+        var s = String(n || '');
+        return s.length === 8 ? (s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8)) : (s || '--');
+    }
+    /** 行视图模型：最近日期/时间格式化 + 次数计算 + hover 提示日期列表 */
+    function toView(code, arr) {
+        var dates = arr[2] || [];
+        var d0 = dates.length ? dates[0] : 0;
+        var s10 = String(d0);
+        var cutoff = d0 - 10;                      // 近10个自然日（yyyymmdd 数值差近似）
+        var dates10 = [];
+        var datesAll = [];
+        for (var i = 0; i < dates.length; i++) {
+            datesAll.push(fmtDate(dates[i]));
+            if (dates[i] >= cutoff) dates10.push(fmtDate(dates[i]));
+        }
+        return {
+            code: code, name: arr[0] || '--', cm: arr[1] || 0,
+            reason: reasonOf(code),
+            d0: d0, d0Text: d0 ? (s10.slice(4, 6) + '-' + s10.slice(6, 8)) : '--',
+            d0Full: fmtDate(d0), dates10Text: dates10.join('\n'), datesAllText: datesAll.join('\n'),
+            ft: arr[3] || '', lt: arr[4] || '',
+            oa: arr[5] || 0, c10: dates10.length, c1y: dates.length, sr: arr[6] || 0
+        };
+    }
+
+    /** 时间显示：池接口 first/last_limit_up_time 为秒级时间戳字符串（转本地时区 HH:MM:SS，
+     *  面向国内用户本机即北京时间）；兼容历史 "HHMMSS" 压缩格式 */
+    function fmtTime(t) {
+        t = String(t || '');
+        if (/^\d{10}$/.test(t)) {
+            var d = new Date(parseInt(t, 10) * 1000);
+            var p = function (x) { return (x < 10 ? '0' : '') + x; };
+            return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+        }
+        if (/^\d{6}$/.test(t)) return t.slice(0, 2) + ':' + t.slice(2, 4) + ':' + t.slice(4, 6);
+        return '--';
+    }
+
+    /** 按涨停原因分组：与涨停分类 buildGroupsFromPoolRows 同款逻辑——按"+"拆分
+     *  （一股可属多组）、空原因归「其他」、组按股票数降序；无原因股票跳过 */
+    function buildGroups() {
+        var map = Object.create(null);
+        groups = [];
+        var byName = Object.create(null);
+        for (var code in stocks) {
+            var reason = reasonOf(code);
+            if (!reason) continue;
+            var reasons = reason.split('+').map(function (s) { return String(s || '').trim(); })
+                .filter(function (s) { return !!s; });
+            if (!reasons.length) reasons = ['其他'];
+            for (var j = 0; j < reasons.length; j++) {
+                var name = reasons[j];
+                var g = byName[name];
+                if (!g) { g = byName[name] = { name: name, codes: [] }; groups.push(g); }
+                if (g.codes.indexOf(code) < 0) g.codes.push(code);
+            }
+        }
+        groups.sort(function (a, b) { return b.codes.length - a.codes.length; });   // 同分类：按股票数降序
+        for (var k = 0; k < groups.length; k++) map[groups[k].name] = groups[k].codes;
+        return map;
+    }
+    var TRACK_SORTERS = {
+        date: function (a, b) { return a.d0 - b.d0; },
+        cm: function (a, b) { return a.cm - b.cm; },
+        oa: function (a, b) { return a.oa - b.oa; },
+        c10: function (a, b) { return a.c10 - b.c10; },
+        c1y: function (a, b) { return a.c1y - b.c1y; },
+        sr: function (a, b) { return a.sr - b.sr; },
+        name: function (a, b) { return a.name.localeCompare(b.name, 'zh'); },
+        reason: function (a, b) { return String(a.reason).localeCompare(String(b.reason), 'zh'); }  // v141 用户反馈：原因列支持点击表头排序
+    };
+    function sortRows(rows) {
+        var cmp = TRACK_SORTERS[sortKey] || TRACK_SORTERS.date;
+        var sign = sortDesc ? -1 : 1;
+        return rows.slice().sort(function (a, b) {
+            var d = cmp(a, b) * sign;
+            if (d) return d;
+            return a.ft < b.ft ? -1 : (a.ft > b.ft ? 1 : 0);   // 同日按首次涨停时间升序
+        });
+    }
+
+    /** 排序箭头：与涨停分类 sortIcon 同款结构（复刻原站上下三角，zt-cls-nav 样式复用） */
+    function sortIcon(k) {
+        var cls = (sortKey === k) ? (sortDesc ? 'down' : 'up') : '';
+        return '<span class="zt-cls-nav"><i></i><i class="' + cls + '"></i></span>';
+    }
+    function headCell(sort, text) {
+        return '<div data-sort="' + sort + '">' + text + sortIcon(sort) + '</div>';
+    }
+    function headCells() {
+        return headCell('name', '股票') + headCell('cm', '流通市值') + headCell('reason', '涨停原因')
+            + headCell('date', '最近涨停') + '<div>首次涨停</div>' + '<div>最后涨停</div>'
+            + headCell('oa', '封单额') + headCell('c10', '近10日涨停次数') + headCell('c1y', '近1年涨停次数')
+            + headCell('sr', '封板率');
+    }
+    function rowHtml(v) {
+        // 行复用 .zt-cls-row 样式（高度/边框/字号与分类完全一致），仅网格列模板用 track 专属
+        return '<div class="zt-cls-row zt-track-grid">'
+            + '<div class="zt-cls-c1"><span class="zt-cls-name">' + esc(v.name) + '</span>'
+            + '<span class="zt-cls-code">' + v.code + '</span></div>'
+            + '<div>' + (v.cm > 0 ? v.cm.toFixed(2) : '--') + '</div>'
+            + '<div class="zt-track-reason">' + esc(v.reason) + '</div>'
+            // v148：hover 显示完整日期 / 近10日与近1年的日期列表（原生 title 多行提示）
+            + '<div title="' + esc(v.d0Full) + '">' + v.d0Text + '</div>'
+            + '<div>' + fmtTime(v.ft) + '</div>'
+            + '<div>' + fmtTime(v.lt) + '</div>'
+            + '<div>' + (v.oa > 0 ? v.oa.toFixed(2) : '--') + '</div>'
+            + '<div title="近10日涨停日期：\n' + esc(v.dates10Text) + '">' + v.c10 + '</div>'
+            + '<div title="近1年涨停日期：\n' + esc(v.datesAllText) + '">' + v.c1y + '</div>'
+            + '<div>' + (v.sr > 0 ? v.sr.toFixed(1) + '%' : '--') + '</div>'
+            + '</div>';
+    }
+
+    function sideHtml() {
+        var html = '<div class="zt-track-search-wrap">'
+            + '<input class="zt-track-search" placeholder="搜索涨停原因">'
+            + '<div class="zt-track-sugg"></div></div>';
+        for (var i = 0; i < groups.length; i++) {
+            var g = groups[i];
+            html += '<div class="zt-cls-side-item' + (g.name === curGroup ? ' on' : '') + '"'
+                + ' data-theme="' + esc(g.name) + '" title="' + esc(g.name) + '">'
+                + esc(g.name) + '(' + g.codes.length + ')</div>';
+        }
+        // v147：回顶按钮移到 panel 级（见 ensurePanel），不再放 side 内——
+        // side 内 sticky bottom 在长列表(5861项)下位置飘忽且被截图判定"没实现"；
+        // panel 级 absolute 钉在侧栏右上角，稳定可见、不随分类列表滚动
+        return html;
+    }
+
+    function render() {
+        if (!panel) return;
+        // Vue 盘中轮询会重渲染原站节点（display 恢复）——render 是数据加载后的收口点，
+        // 幂等重藏一次原站表头/表体，避免追踪面板上方再浮出一条原站列头
+        if (active) hideOriginal(true);
+        var map = buildGroupsMap();
+        // TODO85 兜底：curGroup 可能在 groups 尚空时被置为 ''（show() 先 render 的竞态），
+        // groups 填充后必须重新校准，否则 map[''] 恒空=面板永远 0 行
+        if (!curGroup || !map[curGroup]) curGroup = groups.length ? groups[0].name : '';
+        // TODO85 顺序：side 必须在 buildGroupsMap 之后渲染（sideHtml 依赖 groups，
+        // 先渲染会拿到旧空数组=sideItems=0 而 rows 正常）
+        var side = panel.querySelector('.zt-cls-side');
+        side.innerHTML = sideHtml();
+        // v147：按钮在 panel 级（不随 side 重建），按当前 scrollTop 复位显示态
+        var backtop = panel.querySelector('.zt-track-backtop');
+        if (backtop) backtop.classList.toggle('show', side.scrollTop > 200);
+        var codes = map[curGroup] || [];
+        var rows = [];
+        for (var i = 0; i < codes.length; i++) {
+            if (stocks[codes[i]]) rows.push(toView(codes[i], stocks[codes[i]]));
+        }
+        rows = sortRows(rows);
+        var pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+        if (page > pages) page = pages;
+        var slice = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+        var body = '';
+        for (var i = 0; i < slice.length; i++) body += rowHtml(slice[i]);
+        if (!slice.length) body = '<div class="zt-track-empty">该分类暂无数据</div>';
+        panel.querySelector('.zt-cls-head-wrap').innerHTML =
+            '<div class="zt-cls-mainhead"><span>涨停追踪 · ' + esc(curGroup) + '（' + rows.length + '）<em class="zt-track-date">数据: '
+            + esc(dataDate || '--') + ' dbg[s=' + (stocks ? Object.keys(stocks).length : 0)
+            + ' r=' + (reasonMap ? Object.keys(reasonMap).length : 0)
+            + ' g=' + groups.length + ']</em></span></div>';
+        panel.querySelector('.zt-cls-head-scroll .zt-cls-head-row').innerHTML = headCells();
+        panel.querySelector('.zt-cls-main').innerHTML = body + pagerHtml(pages);
+    }
+    var groupsMap = null;
+    function buildGroupsMap() {
+        if (!groupsMap) groupsMap = buildGroups();
+        return groupsMap;
+    }
+
+    function pagerHtml(pages) {
+        if (pages <= 1) return '';
+        return '<div class="zt-track-pager"><button data-p="prev"' + (page <= 1 ? ' disabled' : '')
+            + '>上一页</button><span>第 ' + page + ' / ' + pages + ' 页</span>'
+            + '<button data-p="next"' + (page >= pages ? ' disabled' : '') + '>下一页</button></div>';
+    }
+
+    /** 面板滚动同步（列头/表体独立横滚区，与 ZtClassify 同款逻辑） */
+    function bindScrollSync(p) {
+        var headScroll = p.querySelector('.zt-cls-head-scroll');
+        var main = p.querySelector('.zt-cls-main');
+        if (!headScroll || !main) return;
+        var syncing = false;
+        headScroll.addEventListener('scroll', function () {
+            if (syncing) return; syncing = true; main.scrollLeft = headScroll.scrollLeft; syncing = false;
+        }, { passive: true });
+        main.addEventListener('scroll', function () {
+            if (syncing) return; syncing = true; headScroll.scrollLeft = main.scrollLeft; syncing = false;
+        }, { passive: true });
+        // v141：吸顶 top 动态实测（此前漏加，手机版滚动后列头被 vendor fixed 层盖住=消失）
+        watchHeadStickyTop(headScroll);
+    }
+
+    function bindPanel(p) {
+        // 分类点击 / 列头排序 / 分页 / 搜索建议（panel 级事件委托，渲染重建不丢）
+        p.addEventListener('click', function (e) {
+            var t = e.target.closest('.zt-track-backtop');
+            if (t && p.contains(t)) {
+                var sideWrap = p.querySelector('.zt-cls-side');
+                if (sideWrap) sideWrap.scrollTop = 0;   // 一键回分类列表顶部
+                return;
+            }
+            t = e.target;
+            while (t && t !== p && !(t.getAttribute && t.getAttribute('data-theme'))) t = t.parentElement;
+            if (t && t !== p) {
+                curGroup = t.getAttribute('data-theme'); page = 1; render();
+                // v144：只滚动左侧分类容器到选中项——scrollIntoView 会连带滚动页面，
+                // 把位于面板顶部的右侧列表顶出视口（用户反馈"点深处分类右侧空白"
+                // +"在右侧滚轮滚的是左侧分类"根因）
+                var side = p.querySelector('.zt-cls-side');
+                var main = p.querySelector('.zt-cls-main');
+                var on = p.querySelector('.zt-cls-side-item.on');
+                if (on && side) {
+                    var ir = on.getBoundingClientRect(), sr = side.getBoundingClientRect();
+                    if (ir.top < sr.top) side.scrollTop += ir.top - sr.top - 2;
+                    else if (ir.bottom > sr.bottom) side.scrollTop += ir.bottom - sr.bottom + 2;
+                }
+                // 右侧列表回第1条：PC 为限高独立滚动容器，手机端随页面滚（scrollTop 恒 0）
+                if (main) main.scrollTop = 0;
+                var sugg = p.querySelector('.zt-track-sugg');
+                if (sugg) sugg.style.display = 'none';
+                return;
+            }
+            t = e.target.closest('[data-sort]');
+            if (t && p.contains(t)) {
+                var k = t.getAttribute('data-sort');
+                if (sortKey === k) sortDesc = !sortDesc; else { sortKey = k; sortDesc = true; }
+                render();
+                return;
+            }
+            t = e.target.closest('[data-p]');
+            if (t && p.contains(t) && !t.disabled) {
+                page += t.getAttribute('data-p') === 'next' ? 1 : -1;
+                render();
+            }
+        });
+        // 搜索建议（v141 修复"搜索完全不可用"）：input 事件委托到 panel 级——
+        // 搜索框在 .zt-cls-side 内，render() 每次重建 side 内容；旧实现在 bindPanel 时
+        // side 尚空、input 节点不存在，直绑监听从未挂上（即使挂上也会随节点替换丢失）
+        p.addEventListener('input', function (e) {
+            var search = e.target;
+            if (!search || !search.classList || !search.classList.contains('zt-track-search')) return;
+            var sugg = p.querySelector('.zt-track-sugg');
+            if (!sugg) return;
+            var q = String(search.value || '').trim().toLowerCase();
+            if (!q) { sugg.style.display = 'none'; return; }
+            var hits = [];
+            // v139 groups 已对象化 {name, codes}——必须取 name 匹配
+            for (var i = 0; i < groups.length && hits.length < 10; i++) {
+                if (groups[i].name.toLowerCase().indexOf(q) >= 0) hits.push(groups[i].name);
+            }
+            sugg.innerHTML = hits.length
+                ? hits.map(function (h) { return '<div data-theme="' + esc(h) + '">' + esc(h) + '</div>'; }).join('')
+                : '<div class="zt-track-sugg-none">无匹配分类</div>';
+            sugg.style.display = 'block';
+            // v146：手机端建议为 fixed（脱离 chips 横滑容器的 overflow-y:hidden 裁剪），
+            // 按搜索框视口矩形定位到其正下方；PC 仍是 absolute/top:100%，不动
+            if (getComputedStyle(sugg).position === 'fixed') {
+                var sr = search.getBoundingClientRect();
+                var sh = sugg.offsetHeight || 0;
+                sugg.style.left = Math.round(sr.left) + 'px';
+                // 搜索框靠近屏幕底部时向上翻转，避免建议超出视口只能看到前几条
+                sugg.style.top = (sr.bottom + 2 + sh > window.innerHeight && sr.top - sh - 2 > 0)
+                    ? Math.round(sr.top - sh - 2) + 'px'
+                    : Math.round(sr.bottom + 2) + 'px';
+            }
+        });
+        // v145：左侧分类容器滚动超过阈值显示回顶按钮（容器在 bindPanel 时已存在，
+        // 节点不随 render 重建，故直接绑定一次即可；按钮本身重建但事件走 panel 委托）
+        var sideEl = p.querySelector('.zt-cls-side');
+        if (sideEl && !sideEl.__ztBacktopBound) {
+            sideEl.__ztBacktopBound = true;
+            sideEl.addEventListener('scroll', function () {
+                var btn = p.querySelector('.zt-track-backtop');
+                if (btn) btn.classList.toggle('show', sideEl.scrollTop > 200);
+            }, { passive: true });
+        }
+        bindScrollSync(p);
+    }
+
+    function ensurePanel() {
+        var box = document.querySelector('.stcokList-box');
+        if (!box) return null;
+        panel = box.querySelector('.zt-track-panel');
+        if (!panel) {
+            panel = document.createElement('div');
+            panel.className = 'zt-cls-panel zt-track-panel';
+            panel.style.display = 'none';
+            panel.innerHTML = '<div class="zt-cls-side"></div>'
+                + '<div class="zt-cls-main-col"><div class="zt-cls-head-wrap"></div>'
+                + '<div class="zt-cls-head-scroll"><div class="zt-cls-head-row zt-track-grid"></div></div>'
+                + '<div class="zt-cls-main"></div></div>'
+                // v147：回顶按钮放 panel 级，absolute 钉在侧栏右上角，不随分类列表滚动
+                + '<div class="zt-track-backtop" title="回到分类列表顶部">↑ 顶部</div>';
+            var cls = box.querySelector('.zt-cls-panel');
+            if (cls && cls.parentNode === box) box.insertBefore(panel, cls.nextSibling);
+            else {
+                var tw = box.querySelector('.table-wrapper');
+                if (tw && tw.parentNode === box) box.insertBefore(panel, tw.nextSibling);
+                else box.appendChild(panel);
+            }
+            bindPanel(panel);
+        }
+        return panel;
+    }
+
+    /** 隐藏原站表头+表体（v140 修复"两个列头"：此前只藏 .table-wrapper，
+     *  原站列头 .select-wrapper-top .tab-box 漏藏仍显示——与 ZtClassify.hideOriginal 同款） */
+    function hideOriginal(show) {
+        var box = document.querySelector('.stcokList-box');
+        if (!box) return;
+        var header = box.querySelector('.select-wrapper-top .tab-box');
+        var tw = box.querySelector('.table-wrapper');
+        if (header) header.style.display = show ? 'none' : '';
+        if (tw) tw.style.display = show ? 'none' : '';
+    }
+
+    function show() {
+        ensurePanel();
+        if (window.__ZT_CLS__ && window.__ZT_CLS__.deactivate) window.__ZT_CLS__.deactivate();
+        active = true;
+        panel.style.display = 'flex';
+        // 隐藏原站列表（与涨停分类一致：表头+表体都藏，面板接管内容区）
+        hideOriginal(true);
+        if (window.__ZT_CLS__ && window.__ZT_CLS__.markTab) window.__ZT_CLS__.markTab(2);
+        render();
+    }
+    function hide() {
+        active = false;
+        if (panel) panel.style.display = 'none';
+        hideOriginal(false);
+    }
+    function toggle() {
+        if (active) {
+            hide();
+            if (window.__ZT_CLS__ && window.__ZT_CLS__.markTab) window.__ZT_CLS__.markTab(prevTabIdx);
+            return;
+        }
+        prevTabIdx = 0;
+        show();
+        if (!loaded) {
+            loadData().then(function (ok) {
+                if (ok) {
+                    loadReasons().then(function () {
+                        groupsMap = null;
+                        curGroup = groups.length ? groups[0].name : '';
+                        render();
+                    });
+                } else if (panel) {
+                    panel.querySelector('.zt-cls-main').innerHTML =
+                        '<div class="zt-track-empty">缓存未生成：请在私有仓库运行 scripts/gen_latest_zt_stock.py'
+                        + '（或本地 python scripts/gen_latest_zt_stock.py --days 6）后重试</div>';
+                }
+            });
+        }
+    }
+
+    return {
+        toggle: toggle, hide: hide,
+        isActive: function () { return active; },
+        reload: function () { loaded = false; groupsMap = null; return loadData(); }
+    };
+})();
+window.__ZT_TRACK__ = ZtTrack;
