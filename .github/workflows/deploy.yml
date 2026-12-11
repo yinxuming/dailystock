@@ -1,10 +1,14 @@
 # 公开仓库 dailystock 的 .github/workflows/deploy.yml
 name: Deploy to GitHub Pages
 
-# 仅显式触发（fundhome 模式）：
-# 所有部署由来源方（私有仓库 deploy-public.yml / update-data.yml）末尾 curl dispatch 显式触发，
-# 不依赖 push paths，以后新增任何数据/代码路径都无需修改本文件
+# 触发：main 分支任意推送（代码或数据）+ 显式 dispatch（仅作手工兜底）。
+# 教训（2026-12-11）：手工在公开仓库补题材数据提交后没有 dispatch，Pages 未更新 → 线上数据 404。
+# 改为 push 即部署：新增任何数据/代码路径都无需维护路径清单，也不依赖来源方记得 dispatch。
+# 私有仓库各数据工作流末尾的 dispatch 步骤已注释（同一次推送不再触发两次部署，见私有仓库各 workflow），
+# workflow_dispatch 仅保留手工 Run workflow 重跑部署的能力。
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
