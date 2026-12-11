@@ -385,6 +385,12 @@ assert('题材分组按缓存顺序（最新日期在前）、保留 stock 缓�
     CODE.indexOf('function buildSectorGroups()') >= 0
     && CODE.indexOf('var t = (sectorMap && sectorMap.t) || {};') >= 0
     && CODE.indexOf('if (stocks[src[i]] && codes.indexOf(src[i]) < 0) codes.push(src[i]);') >= 0);
+assert('v152：取消原因分类同步恢复题材分组，不再强跳缓存导致列表空白',
+    CODE.indexOf('function restoreBoardGroups()') >= 0
+    && /boardGroups = filterBoardGroupsByPool\(boardGroupsRaw, ztCodes\);\s*boardFilteredVersion = ztVersion;\s*}\s*fetchBoardGroup\(false\);/.test(CODE)
+    && !/boardGroups = null;\s*fetchBoardGroup\(true\);/.test(CODE)
+    && (CODE.match(/restoreBoardGroups\(\);/g) || []).length === 2
+    && CODE.indexOf('sectorMap = m || null;') >= 0);  // 题材缓存拉取失败不锁死重试
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

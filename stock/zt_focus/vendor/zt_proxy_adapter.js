@@ -2784,12 +2784,10 @@
                 if (state.reasonMode) {
                     // 原因分组：直接用当前池行（历史日期时池行即该日数据，原因同样正确）
                     boardGroups = buildGroupsFromPoolRows();
-                    boardGroupsRaw = null;
-                    intradayGroupVersion = ztVersion;
+                    intradayGroupVersion = ztVersion;  // v152：保留 boardGroupsRaw 供退出时恢复
                 } else {
-                    // 回到同花顺题材：强制重新读缓存/接口
-                    boardGroups = null;
-                    fetchBoardGroup(true);
+                    // 回到同花顺题材：同步恢复已加载分组，后台再刷新（v152）
+                    restoreBoardGroups();
                 }
                 scheduleZtClassifyRender();
             });
@@ -2813,7 +2811,6 @@
             // 「原因分类」模式：盘中实时池行增加/变化时重建题材分组，避免使用上一次的旧分类
             if (state.reasonMode && isTradingSession(bjToday()) && intradayGroupVersion !== ztVersion) {
                 boardGroups = buildGroupsFromPoolRows();
-                boardGroupsRaw = null;
                 boardVersion++;
                 intradayGroupVersion = ztVersion;
             }
@@ -2836,6 +2833,22 @@
         }
 
         /**
+         * v152：退出「原因分类」时恢复同花顺题材分组。
+         * 旧逻辑清空 boardGroupsRaw 且 fetchBoardGroup(true) 强制跳过本地缓存——接口
+         * 失败/返回空时 boardGroups 永久为 null，列表空白，必须刷新页面才恢复。
+         * 现在保留原始分组：先用内存分组按当前池重过滤同步恢复，再让 fetchBoardGroup(false)
+         * 走缓存/网络后台刷新，刷新失败也不会覆盖已恢复的列表。
+         */
+        function restoreBoardGroups() {
+            boardFetchedDate = '';   // 允许重新读缓存/接口
+            if (boardGroupsRaw) {
+                boardGroups = filterBoardGroupsByPool(boardGroupsRaw, ztCodes);
+                boardFilteredVersion = ztVersion;
+            }
+            fetchBoardGroup(false);
+        }
+
+        /**
          * 主动拉取题材分类。
          * TODO84 数据源规则：默认走 board_group_data 同花顺题材接口（当日16点前接口返回
          * 上一交易日数据，按 filterBoardGroupsByPool 规则对当前池过滤后使用）；
@@ -2850,7 +2863,6 @@
             if (intraday && state.reasonMode) {
                 if (!force && boardFetchedDate === today && intradayGroupVersion === ztVersion && boardGroups) return;
                 boardGroups = buildGroupsFromPoolRows();
-                boardGroupsRaw = null;
                 boardVersion++;
                 intradayGroupVersion = ztVersion;
                 boardFetchedDate = today;
@@ -2945,11 +2957,9 @@
                 boardVersion++;
                 if (state.reasonMode) {
                     boardGroups = buildGroupsFromPoolRows();
-                    boardGroupsRaw = null;
                     intradayGroupVersion = ztVersion;
                 } else {
-                    boardGroups = null;
-                    fetchBoardGroup(true);
+                    restoreBoardGroups();
                 }
             },
             /** 数据到货后强制重建，避免渲染签名未变化留下空面板 */
@@ -3784,11 +3794,12 @@ var ZtTrack = (function () {
             return reasonMap;
         });
     }
-    /** TODO86：加载题材缓存（日级缓存共用，避免重复拉取） */
+    /** TODO86：加载题材缓存（日级缓存共用，避免重复拉取）
+     *  v152：拉取失败保持 sectorMap=null（空对象为真值会锁死重试），允许切换开关时重拉 */
     function loadSectors() {
         if (sectorMap) return Promise.resolve(sectorMap);
         return loadCached('sector', SECTOR_URL).then(function (m) {
-            sectorMap = m || {};
+            sectorMap = m || null;
             return sectorMap;
         });
     }
@@ -4017,6 +4028,7 @@ var ZtTrack = (function () {
         groupsMap = null;
         page = 1;
         curGroup = '';
+        // v152：题材缓存加载失败（sectorMap=null）时切换回题材要重试，不能拿空分组渲染
         var ready = on || sectorMap ? Promise.resolve() : loadSectors();
         ready.then(function () { render(); });
     }
