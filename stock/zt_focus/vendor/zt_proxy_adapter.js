@@ -3708,12 +3708,56 @@ function watchHeadStickyTop(headScroll) {
 var ZtTrack = (function () {
     var DATA_URL = '/stock/data/fupan/latest_zt_stock.json';
     var REASON_URL = '/stock/data/fupan/latest_zt_reason_type.json';
+    var SECTOR_URL = '/stock/data/fupan/latest_sector_zt_stock.json';  // TODO86
     var PAGE_SIZE = 50;
+    var CACHE_PREFIX = 'zt_track_cache_v1_';  // TODO86：日级 localStorage 缓存前缀（三份缓存共用）
     /** HTML 转义（ZtTrack 闭包私有，与其他模块 esc 同实现） */
     function esc(s) {
         return String(s === null || s === undefined ? '' : s)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    /** 北京时间当天 YYYYMMDD（localStorage 日级缓存键，与 latest_zt_reason.js 同口径） */
+    function bjToday() {
+        var d = new Date(Date.now() + 8 * 3600 * 1000);
+        return d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0')
+            + String(d.getUTCDate()).padStart(2, '0');
+    }
+    /** 读日级缓存：命中当日则返回值，否则 null（失败静默降级为远端拉取） */
+    function readDayCache(name) {
+        try {
+            var raw = localStorage.getItem(CACHE_PREFIX + name);
+            if (!raw) return null;
+            var data = JSON.parse(raw);
+            if (data && data.date === bjToday()) return data.value;
+        } catch (e) { /* 缓存损坏忽略 */ }
+        return null;
+    }
+    /** 写日级缓存（当日有效，隔日自动失效） */
+    function writeDayCache(name, value) {
+        try {
+            localStorage.setItem(CACHE_PREFIX + name,
+                JSON.stringify({ date: bjToday(), value: value }));
+        } catch (e) { /* 存储超限忽略，不影响功能 */ }
+    }
+    /** 通用缓存加载：当日 localStorage 命中直接返回；否则一次远端拉取写入共享缓存。
+     *  TODO86 要求：三份缓存每日只拉一次，刷新页面不重复请求。 */
+    function loadCached(name, url) {
+        var local = readDayCache(name);
+        if (local) return Promise.resolve(local);
+        return fetch(url, { cache: 'no-cache' })
+            .then(function (r) {
+                if (!r.ok) { console.warn('[ZT-TRACK] ' + name + ' HTTP ' + r.status); return null; }
+                return r.json();
+            })
+            .then(function (value) {
+                if (value !== null && value !== undefined) writeDayCache(name, value);
+                return value;
+            })
+            .catch(function (e) {
+                console.warn('[ZT-TRACK] ' + name + ' fetch FAIL:', e && e.message);
+                return null;
+            });
     }
     var loaded = false, loading = false, stocks = null, dataDate = '';
     var active = false, panel = null, prevTabIdx = 0;
@@ -3721,53 +3765,48 @@ var ZtTrack = (function () {
     /** 涨停原因映射 {code: reason}：zt_focus 是独立 iframe，stock 层的 LatestZTReason
      *  不可见（T2 验证 sideItems=0 根因），自建加载同路径缓存 json */
     var reasonMap = null;
+    var sectorMap = null;  // TODO86：题材缓存 {t: {题材名: {d,n,c}}}
+    var SECTOR_MODE_KEY = 'zt_track_sector_mode_v1';
+    // TODO86：原因分类默认关闭；用户显式开启后持久化到 localStorage
+    var reasonMode = (function () {
+        try { return localStorage.getItem(SECTOR_MODE_KEY) === '1'; } catch (e) { return false; }
+    })();
 
     function loadReasons() {
         if (reasonMap) return Promise.resolve(reasonMap);
-        return fetch(REASON_URL, { cache: 'no-cache' })
-            .then(function (r) {
-                if (!r.ok) { console.warn('[ZT-TRACK] reason HTTP ' + r.status); return {}; }
-                return r.json();
-            })
-            .then(function (m) {
-                reasonMap = m || {};
-                console.log('[ZT-TRACK] reasonMap=' + Object.keys(reasonMap).length);
-                return reasonMap;
-            })
-            .catch(function (e) {
-                console.warn('[ZT-TRACK] reason fetch FAIL:', e && e.message);
-                reasonMap = {};
-                return reasonMap;
-            });
+        return loadCached('reason', REASON_URL).then(function (m) {
+            reasonMap = m || {};
+            console.log('[ZT-TRACK] reasonMap=' + Object.keys(reasonMap).length);
+            return reasonMap;
+        });
+    }
+    /** TODO86：加载题材缓存（日级缓存共用，避免重复拉取） */
+    function loadSectors() {
+        if (sectorMap) return Promise.resolve(sectorMap);
+        return loadCached('sector', SECTOR_URL).then(function (m) {
+            sectorMap = m || {};
+            return sectorMap;
+        });
     }
     function reasonOf(code) {
         var v = reasonMap ? reasonMap[code] : null;
         return (v === null || v === undefined) ? '' : String(v).trim();
     }
 
-    /** 加载缓存 json（失败提示运行生成脚本） */
+    /** 加载股票缓存 json（TODO86：走日级 localStorage 缓存，每日只拉一次） */
     function loadData() {
         if (loaded) return Promise.resolve(true);
         if (loading) return Promise.resolve(false);
         loading = true;
-        return fetch(DATA_URL, { cache: 'no-cache' })
-            .then(function (r) {
-                if (!r.ok) { console.warn('[ZT-TRACK] stock HTTP ' + r.status); return Promise.reject(new Error('HTTP ' + r.status)); }
-                return r.json();
-            })
-            .then(function (payload) {
-                stocks = (payload && payload.s) || {};
-                dataDate = String((payload && payload.date) || '');
-                loaded = true;
-                loading = false;
-                console.log('[ZT-TRACK] stock loaded=' + Object.keys(stocks).length + ' date=' + dataDate);
-                return true;
-            })
-            .catch(function (e) {
-                loading = false;
-                console.warn('[ZT-TRACK] 缓存加载失败:', e && e.message);
-                return false;
-            });
+        return loadCached('stock', DATA_URL).then(function (payload) {
+            loading = false;
+            if (!payload) return false;
+            stocks = payload.s || {};
+            dataDate = String(payload.date || '');
+            loaded = true;
+            console.log('[ZT-TRACK] stock loaded=' + Object.keys(stocks).length + ' date=' + dataDate);
+            return true;
+        });
     }
 
     /** yyyymmdd 数字 → YYYY-MM-DD（title 提示用完整日期） */
@@ -3831,6 +3870,26 @@ var ZtTrack = (function () {
         }
         groups.sort(function (a, b) { return b.codes.length - a.codes.length; });   // 同分类：按股票数降序
         for (var k = 0; k < groups.length; k++) map[groups[k].name] = groups[k].codes;
+        return map;
+    }
+    /** TODO86：按题材缓存分组——题材顺序直接用缓存顺序（最新日期在前），
+     *  股票列表用缓存累积的 codes，仅保留 stock 缓存里存在的代码 */
+    function buildSectorGroups() {
+        var map = Object.create(null);
+        groups = [];
+        var t = (sectorMap && sectorMap.t) || {};
+        for (var name in t) {
+            if (!Object.prototype.hasOwnProperty.call(t, name)) continue;
+            var entry = t[name];
+            var codes = [];
+            var src = (entry && entry.c) || [];
+            for (var i = 0; i < src.length; i++) {
+                if (stocks[src[i]] && codes.indexOf(src[i]) < 0) codes.push(src[i]);
+            }
+            if (!codes.length) continue;
+            groups.push({ name: name, codes: codes, date: entry.d, num: entry.n });
+            map[name] = codes;
+        }
         return map;
     }
     var TRACK_SORTERS = {
@@ -3933,14 +3992,29 @@ var ZtTrack = (function () {
             '<div class="zt-cls-mainhead"><span>涨停追踪 · ' + esc(curGroup) + '（' + rows.length + '）<em class="zt-track-date">数据: '
             + esc(dataDate || '--') + ' dbg[s=' + (stocks ? Object.keys(stocks).length : 0)
             + ' r=' + (reasonMap ? Object.keys(reasonMap).length : 0)
-            + ' g=' + groups.length + ']</em></span></div>';
+            + ' g=' + groups.length + ']</em></span>'
+            // TODO86：原因分类开关（默认关闭=按题材；与涨停分类同款 CSS，位置在标题行）
+            + '<label class="zt-cls-reason-toggle" title="开启后按涨停原因分类；关闭后按题材分类（latest_sector_zt_stock.json）">'
+            + '<input type="checkbox" class="zt-cls-reason-ck"' + (reasonMode ? ' checked' : '') + '>原因分类</label></div>';
         panel.querySelector('.zt-cls-head-scroll .zt-cls-head-row').innerHTML = headCells();
         panel.querySelector('.zt-cls-main').innerHTML = body + pagerHtml(pages);
     }
     var groupsMap = null;
     function buildGroupsMap() {
-        if (!groupsMap) groupsMap = buildGroups();
+        // TODO86：开启原因分类走 buildGroups（涨停原因），关闭走 buildSectorGroups（题材缓存）
+        if (!groupsMap) groupsMap = reasonMode ? buildGroups() : buildSectorGroups();
         return groupsMap;
+    }
+    /** TODO86：切换原因分类开关——重置分组缓存，保持当前分类名（不存在则取第一组） */
+    function toggleReasonMode(on) {
+        if (reasonMode === on) return;
+        reasonMode = on;
+        try { localStorage.setItem(SECTOR_MODE_KEY, on ? '1' : '0'); } catch (e) { /* 忽略 */ }
+        groupsMap = null;
+        page = 1;
+        curGroup = '';
+        var ready = on || sectorMap ? Promise.resolve() : loadSectors();
+        ready.then(function () { render(); });
     }
 
     function pagerHtml(pages) {
@@ -3967,6 +4041,11 @@ var ZtTrack = (function () {
     }
 
     function bindPanel(p) {
+        // TODO86：原因分类开关 change 委托（标题行随 render 重建，故委托到 panel）
+        p.addEventListener('change', function (e) {
+            var ck = e.target && e.target.closest && e.target.closest('.zt-cls-reason-ck');
+            if (ck && p.contains(ck)) toggleReasonMode(!!ck.checked);
+        });
         // 分类点击 / 列头排序 / 分页 / 搜索建议（panel 级事件委托，渲染重建不丢）
         p.addEventListener('click', function (e) {
             var t = e.target.closest('.zt-track-backtop');
@@ -4116,7 +4195,8 @@ var ZtTrack = (function () {
         if (!loaded) {
             loadData().then(function (ok) {
                 if (ok) {
-                    loadReasons().then(function () {
+                    // TODO86：三份缓存并行加载（各自日级 localStorage 去重，每日只拉一次）
+                    Promise.all([loadReasons(), loadSectors()]).then(function () {
                         groupsMap = null;
                         curGroup = groups.length ? groups[0].name : '';
                         render();

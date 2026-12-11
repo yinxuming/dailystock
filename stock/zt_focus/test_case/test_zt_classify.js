@@ -364,5 +364,23 @@ assert('连板天梯股票单元格 PC 段左对齐（vendor 原生 center 被�
             && b.indexOf('text-align: left !important') >= 0 && b.indexOf('padding-left: .12rem') >= 0;
     })());
 
+// ---------- TODO86 题材分类开关 + 日级缓存 ----------
+assert('题材缓存 URL 与三份缓存日级 localStorage 工具（每日只拉一次）',
+    CODE.indexOf("var SECTOR_URL = '/stock/data/fupan/latest_sector_zt_stock.json'") >= 0
+    && CODE.indexOf("var CACHE_PREFIX = 'zt_track_cache_v1_'") >= 0
+    && CODE.indexOf('function readDayCache(name)') >= 0
+    && CODE.indexOf('function loadCached(name, url)') >= 0
+    && CODE.indexOf("loadCached('stock', DATA_URL)") >= 0
+    && CODE.indexOf("Promise.all([loadReasons(), loadSectors()])") >= 0);
+assert('原因分类开关默认关闭、可持久化、按模式选分组函数',
+    /var reasonMode = \(function \(\) \{\s*try \{ return localStorage\.getItem\(SECTOR_MODE_KEY\) === '1';/.test(CODE)
+    && CODE.indexOf('groupsMap = reasonMode ? buildGroups() : buildSectorGroups();') >= 0
+    && CODE.indexOf("class=\"zt-cls-reason-ck\"' + (reasonMode ? ' checked' : '')") >= 0
+    && CODE.indexOf("p.addEventListener('change', function (e)") >= 0);
+assert('题材分组按缓存顺序（最新日期在前）、保留 stock 缓存存在的代码',
+    CODE.indexOf('function buildSectorGroups()') >= 0
+    && CODE.indexOf('var t = (sectorMap && sectorMap.t) || {};') >= 0
+    && CODE.indexOf('if (stocks[src[i]] && codes.indexOf(src[i]) < 0) codes.push(src[i]);') >= 0);
+
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);
