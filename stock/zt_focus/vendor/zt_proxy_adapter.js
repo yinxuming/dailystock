@@ -3706,9 +3706,13 @@ function watchHeadStickyTop(headScroll) {
  *        PC 左侧分类列带搜索框+搜索建议，移动端同涨停分类（chips 横滑）；
  *        无「全部」分类；>50 条页内分页；默认最近涨停日期降序、同日按首次涨停时间升序 */
 var ZtTrack = (function () {
-    var DATA_URL = '/stock/data/fupan/latest_zt_stock.json';
-    var REASON_URL = '/stock/data/fupan/latest_zt_reason_type.json';
-    var SECTOR_URL = '/stock/data/fupan/latest_sector_zt_stock.json';  // TODO86
+    /** 数据基址：GitHub Pages 项目页部署在 https://yinxuming.github.io/dailystock/ 下，
+     *  根绝对路径 /stock/... 会被解析到 https://yinxuming.github.io/stock/（旧仓库根）→ 404。
+     *  线上域名补 /dailystock 前缀，本地调试（其他域名）保持根路径不变 */
+    var DATA_BASE = (location.hostname === 'yinxuming.github.io' ? '/dailystock' : '') + '/stock/data/fupan/';
+    var DATA_URL = DATA_BASE + 'latest_zt_stock.json';
+    var REASON_URL = DATA_BASE + 'latest_zt_reason_type.json';
+    var SECTOR_URL = DATA_BASE + 'latest_sector_zt_stock.json';  // TODO86
     var PAGE_SIZE = 50;
     var CACHE_PREFIX = 'zt_track_cache_v1_';  // TODO86：日级 localStorage 缓存前缀（三份缓存共用）
     /** HTML 转义（ZtTrack 闭包私有，与其他模块 esc 同实现） */

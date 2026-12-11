@@ -366,7 +366,11 @@ assert('连板天梯股票单元格 PC 段左对齐（vendor 原生 center 被�
 
 // ---------- TODO86 题材分类开关 + 日级缓存 ----------
 assert('题材缓存 URL 与三份缓存日级 localStorage 工具（每日只拉一次）',
-    CODE.indexOf("var SECTOR_URL = '/stock/data/fupan/latest_sector_zt_stock.json'") >= 0
+    // v151：线上 Pages 项目页部署在 /dailystock/ 下，根绝对路径 /stock/... 会 404，须补前缀
+    CODE.indexOf("location.hostname === 'yinxuming.github.io' ? '/dailystock' : ''") >= 0
+    && CODE.indexOf("var DATA_URL = DATA_BASE + 'latest_zt_stock.json'") >= 0
+    && CODE.indexOf("var REASON_URL = DATA_BASE + 'latest_zt_reason_type.json'") >= 0
+    && CODE.indexOf("var SECTOR_URL = DATA_BASE + 'latest_sector_zt_stock.json'") >= 0
     && CODE.indexOf("var CACHE_PREFIX = 'zt_track_cache_v1_'") >= 0
     && CODE.indexOf('function readDayCache(name)') >= 0
     && CODE.indexOf('function loadCached(name, url)') >= 0
