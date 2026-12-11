@@ -691,8 +691,12 @@
                 var pd = JSON.parse(xhr.responseText);
                 var parsed = parseBoardGroup(pd);
                 if (parsed.groups.length) {
-                    boardGroups = parsed;
-                    boardVersion++;
+                    // v155：原因分类开启时题材响应只更新 raw，不覆盖当前显示的原因分组
+                    boardGroupsRaw = parsed;
+                    if (!state.reasonMode) {
+                        boardGroups = parsed;
+                        boardVersion++;
+                    }
                     scheduleZtClassifyRender();
                 }
                 return;
@@ -2213,6 +2217,21 @@
             userInteracted: false };
         var poolCacheTriedKey = '';                  // 已尝试恢复缓存的日期
 
+        /** v154 调试日志：仅在开关操作后 3 秒窗口打印，避免常态刷屏。
+         *  对照涨停追踪 toggleReasonMode 的链路：change → 数据重建 → render。 */
+        var toggleLogUntil = 0;
+        function toggleLog(tag, msg) {
+            try {
+                if (tag === 'CHANGE') toggleLogUntil = Date.now() + 3000;
+                if (Date.now() < toggleLogUntil) {
+                    console.log('[ZT-CLS-TOGGLE] ' + tag + ' ' + msg);
+                }
+            } catch (eLog) { /* 忽略日志异常，不影响功能 */ }
+        }
+        function groupNames() {
+            return ((boardGroups && boardGroups.groups) || []).map(function (g) { return g.name; }).join(',');
+        }
+
         /** 从 localStorage 键中发现最近缓存的交易日（刷新后 ztDate 尚未由 XHR 到达时用） */
         function findCachedDate(prefix) {
             try {
@@ -2777,6 +2796,8 @@
             panel.addEventListener('change', function (e) {
                 var t = e.target;
                 if (!t || !t.classList || !t.classList.contains('zt-cls-reason-ck')) return;
+                toggleLog('CHANGE', 'checked=' + t.checked + ' reasonMode(before)=' + state.reasonMode
+                    + ' active=' + state.active + ' panelInDoc=' + (state.panel && document.contains(state.panel) ? 1 : 0));
                 state.reasonMode = t.checked ? 1 : 0;
                 try { lsSet('zt_cls_reason_mode_v1', state.reasonMode ? '1' : ''); } catch (eIgn) { /* 忽略 */ }
                 boardFetchedDate = '';   // 允许 fetchBoardGroup 重新拉取/重建
@@ -2785,17 +2806,28 @@
                     // 原因分组：直接用当前池行（历史日期时池行即该日数据，原因同样正确）
                     boardGroups = buildGroupsFromPoolRows();
                     intradayGroupVersion = ztVersion;  // v152：保留 boardGroupsRaw 供退出时恢复
+                    toggleLog('GROUPS', 'reason 分组=' + groupNames() + ' 池代码=' + ztCodes.length
+                        + ' 实时行=' + Object.keys(ztPoolRows).length + '/' + Object.keys(rowData).length);
                 } else {
                     // 回到同花顺题材：同步恢复已加载分组，后台再刷新（v152）
                     restoreBoardGroups();
+                    toggleLog('GROUPS', '题材分组=' + groupNames() + ' boardGroupsRaw=' + (boardGroupsRaw ? 1 : 0));
                 }
+                syncThemeAfterToggle();  // v153：全部/失效分类改为新分组第一组，列表立即变化
+                toggleLog('THEME', 'theme=' + state.theme + ' ztVersion=' + ztVersion + ' boardVersion=' + boardVersion);
+                // v154：参考涨停追踪 toggleReasonMode 的 render() 即时重建——不再只靠 80ms 延迟，
+                // 同步渲染一次（forceRender 清签名绕过 sig 早退），延时保留兜底 Vue 重渲染覆盖
+                ZtClassify.forceRender();
                 scheduleZtClassifyRender();
             });
         }
 
         /** 签名变化才重建面板 DOM（避免 MutationObserver 反复写 DOM） */
         function render() {
-            if (!state.panel || !state.active) return;
+            if (!state.panel || !state.active) {
+                toggleLog('RENDER-SKIP', 'panel=' + !!state.panel + ' active=' + state.active);
+                return;
+            }
             // 「全部」只在原站当前就是涨停池时同步 DOM 行序；其他池 DOM 不能污染分类数据源
             if (state.theme === '__all__' && !state.sortKey) {
                 var vmNow = document.querySelector('.stcokList-box');
@@ -2822,6 +2854,9 @@
             }
             var sig = ztVersion + '|' + boardVersion + '|' + state.theme
                 + '|' + state.sortKey + '|' + state.sortDesc + '|' + (ztDate || '');
+            toggleLog('RENDER-SIG', 'sig=' + sig + ' old=' + state.sig + ' theme=' + state.theme
+                + ' reasonMode=' + state.reasonMode + ' groups=' + groupNames()
+                + ' panelInDoc=' + (document.contains(state.panel) ? 1 : 0));
             if (sig === state.sig) return;
             state.sig = sig;
             // TODO82 问题1：列头/标题/表体分容器更新（sticky 容器与 main 独立横滚，见 bindClsScrollSync）
@@ -2830,6 +2865,21 @@
             state.panel.querySelector('.zt-cls-head-wrap').innerHTML = headWrapHtml(clsNow);
             state.panel.querySelector('.zt-cls-head-scroll .zt-cls-head-row').innerHTML = headRowHtml();
             state.panel.querySelector('.zt-cls-main').innerHTML = mainHtml(clsNow);
+            toggleLog('RENDER-DONE', 'rows=' + clsNow.length + ' codes=' + clsNow.map(function (r) { return r.code; }).join(','));
+        }
+
+        /**
+         * v153：切换数据源后校准选中分类。
+         * 「全部」下 pickCodes 永远返回整个涨停池，勾选/取消开关时右侧列表看起来毫无变化；
+         * 当前分类在新分组中不存在时也会得到空列表。两种场景都自动选中新分组第一组，
+         * 保证列表立即反映新分类（与涨停追踪 toggleReasonMode 行为一致）。
+         */
+        function syncThemeAfterToggle() {
+            var gs = (boardGroups && boardGroups.groups) || [];
+            for (var i = 0; i < gs.length; i++) {
+                if (gs[i].name === state.theme) return;   // 原分类仍有效，保持不变
+            }
+            state.theme = gs.length ? gs[0].name : '__all__';
         }
 
         /**
@@ -2874,9 +2924,13 @@
             var cached = force ? null : cacheRead('zt_cls_board_v2_', date);
             if (cached && cached.groups) {
                 boardGroupsRaw = { groups: cached.groups, byCode: cached.byCode || Object.create(null) };
-                boardGroups = filterBoardGroupsByPool(boardGroupsRaw, ztCodes);
-                boardFilteredVersion = ztVersion;
-                boardVersion++;
+                // v155：原因分类开启时题材结果只能进 raw（供关闭时恢复），
+                // 不能覆盖 boardGroups——日志证实盘后 sync() 读缓存会把原因分组打回题材分组
+                if (!state.reasonMode) {
+                    boardGroups = filterBoardGroupsByPool(boardGroupsRaw, ztCodes);
+                    boardFilteredVersion = ztVersion;
+                    boardVersion++;
+                }
                 boardFetchedDate = date;
                 scheduleZtClassifyRender();
                 return;
@@ -2889,9 +2943,12 @@
                     var parsed = parseBoardGroup(payload);
                     if (parsed.groups.length) {
                         boardGroupsRaw = parsed;
-                        boardGroups = filterBoardGroupsByPool(parsed, ztCodes);
-                        boardFilteredVersion = ztVersion;
-                        boardVersion++;
+                        // v155：同缓存分支——原因分类开启时只更新 raw，不覆盖当前显示的原因分组
+                        if (!state.reasonMode) {
+                            boardGroups = filterBoardGroupsByPool(parsed, ztCodes);
+                            boardFilteredVersion = ztVersion;
+                            boardVersion++;
+                        }
                         cacheWrite('zt_cls_board_v2_', date,
                             { groups: parsed.groups, byCode: parsed.byCode });
                         scheduleZtClassifyRender();
@@ -2950,7 +3007,14 @@
             theme: function () { return state.theme; },
             /** TODO84：原因分类开关诊断/单测入口 */
             stateReasonMode: function () { return state.reasonMode; },
+            /** v154 诊断：读取涨停分类当前状态，控制台 `__ZT_CLS__.diag()` */
+            diag: function () {
+                return { reasonMode: state.reasonMode, active: state.active, theme: state.theme,
+                    groups: groupNames(), ztCodes: ztCodes.length, sig: state.sig,
+                    panelInDoc: !!(state.panel && document.contains(state.panel)) };
+            },
             setStateReasonMode: function (v) {
+                toggleLog('CHANGE', 'via setStateReasonMode v=' + v + ' before=' + state.reasonMode);
                 state.reasonMode = v ? 1 : 0;
                 try { lsSet('zt_cls_reason_mode_v1', state.reasonMode ? '1' : ''); } catch (eIgn) { /* 忽略 */ }
                 boardFetchedDate = '';
@@ -2961,6 +3025,8 @@
                 } else {
                     restoreBoardGroups();
                 }
+                syncThemeAfterToggle();  // v153：与面板开关一致，切换后自动选中新分组第一组
+                scheduleZtClassifyRender();
             },
             /** 数据到货后强制重建，避免渲染签名未变化留下空面板 */
             forceRender: function () { state.sig = ''; render(); },
@@ -4013,6 +4079,8 @@ var ZtTrack = (function () {
             + '<input type="checkbox" class="zt-cls-reason-ck"' + (reasonMode ? ' checked' : '') + '>原因分类</label></div>';
         panel.querySelector('.zt-cls-head-scroll .zt-cls-head-row').innerHTML = headCells();
         panel.querySelector('.zt-cls-main').innerHTML = body + pagerHtml(pages);
+        try { console.log('[ZT-TRACK-TOGGLE] RENDER groups=' + groups.map(function (g) { return g.name; }).join(',')
+            + ' curGroup=' + curGroup + ' rows=' + rows.length); } catch (eL) { /* 忽略 */ }
     }
     var groupsMap = null;
     function buildGroupsMap() {
@@ -4022,12 +4090,15 @@ var ZtTrack = (function () {
     }
     /** TODO86：切换原因分类开关——重置分组缓存，保持当前分类名（不存在则取第一组） */
     function toggleReasonMode(on) {
+        try { console.log('[ZT-TRACK-TOGGLE] CHANGE on=' + on + ' reasonMode(before)=' + reasonMode
+            + ' active=' + active + ' sectorMap=' + (sectorMap ? 1 : 0) + ' stocks=' + (stocks ? Object.keys(stocks).length : 0)); } catch (eL) { /* 忽略 */ }
         if (reasonMode === on) return;
         reasonMode = on;
         try { localStorage.setItem(SECTOR_MODE_KEY, on ? '1' : '0'); } catch (e) { /* 忽略 */ }
         groupsMap = null;
         page = 1;
         curGroup = '';
+        try { console.log('[ZT-TRACK-TOGGLE] RESET groupsMap=null curGroup=""'); } catch (eL) { /* 忽略 */ }
         // v152：题材缓存加载失败（sectorMap=null）时切换回题材要重试，不能拿空分组渲染
         var ready = on || sectorMap ? Promise.resolve() : loadSectors();
         ready.then(function () { render(); });

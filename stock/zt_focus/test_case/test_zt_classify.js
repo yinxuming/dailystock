@@ -391,6 +391,19 @@ assert('v152：取消原因分类同步恢复题材分组，不再强跳缓存�
     && !/boardGroups = null;\s*fetchBoardGroup\(true\);/.test(CODE)
     && (CODE.match(/restoreBoardGroups\(\);/g) || []).length === 2
     && CODE.indexOf('sectorMap = m || null;') >= 0);  // 题材缓存拉取失败不锁死重试
+assert('v153：切换原因分类自动校准选中分类，列表随分组变化（不再停在「全部」）',
+    CODE.indexOf('function syncThemeAfterToggle()') >= 0
+    && CODE.indexOf("state.theme = gs.length ? gs[0].name : '__all__';") >= 0
+    && (CODE.match(/syncThemeAfterToggle\(\);/g) || []).length === 2);
+assert('v154：涨停分类/涨停追踪开关全链路日志 + diag 入口',
+    CODE.indexOf('[ZT-CLS-TOGGLE] ') >= 0
+    && CODE.indexOf('[ZT-TRACK-TOGGLE] ') >= 0
+    && CODE.indexOf('diag: function ()') >= 0
+    && (CODE.match(/toggleLog\('RENDER-SIG'/g) || []).length === 1
+    && /ZtClassify\.forceRender\(\);\s*scheduleZtClassifyRender\(\);/.test(CODE));
+assert('v155：原因分类开启时题材缓存/接口/XHR 三条路径均不覆盖 boardGroups',
+    (CODE.match(/if \(!state\.reasonMode\) \{/g) || []).length === 3
+    && CODE.indexOf('v155：原因分类开启时题材响应只更新 raw') >= 0);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);
