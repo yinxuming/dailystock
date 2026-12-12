@@ -262,7 +262,7 @@ assert('追踪分类按+号拆分原因且空归其他',
     CODE.indexOf("reason.split('+').map(function (s) { return String(s || '').trim(); })") >= 0);
 assert('追踪表头/行完全复用分类样式类（zt-cls-row/zt-cls-nav/zt-cls-head-row）',
     CODE.indexOf("'<div class=\"zt-cls-row zt-track-grid\">'") >= 0
-    && CODE.indexOf("'<span class=\"zt-cls-nav\"><i></i><i class=\"' + cls + '\"></i></span>'") >= 0
+    && CODE.indexOf("'<span class=\"zt-cls-nav\"><i class=\"' + (active && !sortDesc ? 'up' : '') + '\"></i>'") >= 0
     && CODE.indexOf('zt-cls-head-row zt-track-grid') >= 0);
 
 // ---------- v141 涨停追踪第二批反馈回归 ----------
@@ -275,6 +275,19 @@ assert('搜索建议 input 事件委托到 panel（直绑节点随 render 重建
 assert('涨停原因列支持点击表头排序',
     CODE.indexOf('reason: function (a, b)') >= 0
     && CODE.indexOf("headCell('reason', '涨停原因')") >= 0);
+assert('涨停追踪排序箭头方向正确：升序给上三角 up、降序给下三角 down（不再统一加 last-child）',
+    (CODE.match(/var active = \(sortKey === k\);[\s\S]{0,260}\(active && !sortDesc \? 'up' : ''\)[\s\S]{0,120}\(active && sortDesc \? 'down' : ''\)/g) || []).length === 1);
+assert('首次/最后涨停时间列显示带年份的 YY-MM-DD HH:MM:SS（时间戳自带日期，排序显示一致）',
+    CODE.indexOf("return p(d.getFullYear() % 100) + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' '") >= 0
+    && CODE.indexOf("+ p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());") >= 0
+    && CSS.indexOf('1.5rem 3.4rem 3.4rem 1.5rem') >= 0);
+assert('首次/最后涨停列头可排序，直接按原始秒级时间戳排序（展示才格式化成时分秒）',
+    CODE.indexOf('function trackDateTime(v, key)') >= 0
+    && CODE.indexOf('return (isFinite(t) && t > 0) ? t : Infinity;') >= 0
+    && CODE.indexOf("ft: function (a, b) { return trackDateTime(a, 'ft') - trackDateTime(b, 'ft'); }") >= 0
+    && CODE.indexOf("lt: function (a, b) { return trackDateTime(a, 'lt') - trackDateTime(b, 'lt'); }") >= 0
+    && CODE.indexOf('headCell(\'ft\', \'首次涨停\') + headCell(\'lt\', \'最后涨停\')') >= 0
+    && CODE.indexOf('var timeSort = (sortKey === \'ft\' || sortKey === \'lt\');') >= 0);
 assert('追踪分页按钮暗色主题（非白底）',
     (() => { const i = CSS.indexOf('.zt-track-pager button'); return i >= 0 && CSS.slice(i, i + 300).indexOf('#1e293b') >= 0; })());
 
@@ -404,6 +417,56 @@ assert('v154：涨停分类/涨停追踪开关全链路日志 + diag 入口',
 assert('v155：原因分类开启时题材缓存/接口/XHR 三条路径均不覆盖 boardGroups',
     (CODE.match(/if \(!state\.reasonMode\) \{/g) || []).length === 3
     && CODE.indexOf('v155：原因分类开启时题材响应只更新 raw') >= 0);
+assert('TODO88 题材涨停日期榜：h 透传 + 标题行原因分类左侧按钮 + 暗色弹窗 + 表格排序',
+    CODE.indexOf('var hist = (entry && entry.h) || [];') >= 0
+    && CODE.indexOf("var histSortKey = 'date';") >= 0
+    && CODE.indexOf('var histSortDesc = true;') >= 0
+    && CODE.indexOf("mask.__ztOpen = function (groupName)") >= 0
+    && CODE.indexOf("var th = e.target.closest && e.target.closest('[data-hsort]')") >= 0
+    && CODE.indexOf("t = e.target.closest('.zt-track-history-btn');") >= 0
+    // 按钮在标题行原因分类 label 之前（不在 sideHtml 搜索框里）
+    && /题材涨停日期榜入口[\s\S]{0,200}zt-track-history-btn[\s\S]{0,300}zt-cls-reason-toggle/.test(CODE)
+    && /\.zt-history-dialog\s*\{[\s\S]*?background:\s*#1e293b/.test(CSS)
+    && CSS.indexOf('.zt-history-row') >= 0);
+assert('v164 日期榜新增股票列表列：按 code 查名称顿号分隔，涨停数=代码列表长度',
+    CODE.indexOf('function historyNames(codes)') >= 0
+    && CODE.indexOf("var rec = stocks[code];") >= 0
+    && CODE.indexOf("names.push(rec && rec[0] ? String(rec[0]) : code);") >= 0
+    && CODE.indexOf("return names.join('、');") >= 0
+    && CODE.indexOf("'<div class=\"zt-history-names\">股票列表</div></div>'") >= 0
+    && CODE.indexOf("codes.length + '</div>'") >= 0
+    && /grid-template-columns:\s*1\.3rem\s+\.8rem\s+minmax\(0,\s*1fr\)/.test(CSS));
+assert('标题行不显示 dbg 调试信息；题材最新日期/数量取 h[0] 代码列表长度（缓存不再存 d/n）',
+    CODE.indexOf('dbg[s=') < 0
+    && CODE.indexOf('latest[0] || (entry && entry.d) || 0') >= 0
+    && CODE.indexOf('var latestCodes = Array.isArray(latest[1]) ? latest[1] : [];') >= 0
+    && CODE.indexOf('num: latestCodes.length || codes.length') >= 0);
+assert('v165 封单量→成交额：涨停池/连板池 field 133971 替换为 19，封单额 133970 保留',
+    /limit_up_pool:\s*\[[^\]]*'19',\s*'133970'[^\]]*\]/.test(CODE)
+    && /continuous_limit_pool:\s*\[[^\]]*'19',\s*'133970'[^\]]*\]/.test(CODE)
+    && !/limit_up_pool:\s*\[[^\]]*'133971'/.test(CODE)
+    && !/continuous_limit_pool:\s*\[[^\]]*'133971'/.test(CODE));
+assert('v165 涨停分类封单量列改成交额：列头排序键 turnover、行渲染 r.turnover',
+    CODE.indexOf("'<div class=\"zt-cls-c9\" data-sort=\"turnover\">成交金额'") >= 0
+    && CODE.indexOf("'<div class=\"zt-cls-c9\">' + fmtAmt(r.turnover) + '</div>'") >= 0);
+assert('v165 涨停追踪新增成交额/换手率两列 + 排序 + 九元组读取',
+    CODE.indexOf("turnover: arr[7] || 0, turnoverRate: arr[8] || 0") >= 0
+    && CODE.indexOf("turnover: function (a, b) { return a.turnover - b.turnover; }") >= 0
+    && CODE.indexOf("turnoverRate: function (a, b) { return a.turnoverRate - b.turnoverRate; }") >= 0
+    && CODE.indexOf("headCell('turnover', '成交额')") >= 0
+    && CODE.indexOf("headCell('turnoverRate', '换手率')") >= 0
+    && CODE.indexOf("(v.turnover > 0 ? v.turnover.toFixed(2) : '--')") >= 0
+    && CODE.indexOf("(v.turnoverRate > 0 ? v.turnoverRate.toFixed(2) + '%' : '--')") >= 0
+    && /grid-template-columns:\s*2rem\s+1\.5rem\s+minmax\(2\.6rem,\s*2fr\)\s+1\.5rem\s+3\.4rem\s+3\.4rem\s+1\.5rem\s+1\.5rem\s+1\.5rem\s+2rem\s+2rem\s+1\.5rem/.test(CSS));
+assert('TODO87 自建日期条替换原站组件：隐藏原站 date-picker + 原生日期输入 + 上一日/下一日 + 原站刷新链路',
+    CODE.indexOf('function ensureDateBar()') >= 0
+    && CODE.indexOf('picker.style.display = \'none\';') >= 0
+    && CODE.indexOf('class="zt-date-input"') >= 0
+    && CODE.indexOf('function ztDateShift(dateStr, delta)') >= 0
+    && CODE.indexOf('vm.handleSelectDate(compact);') >= 0
+    && CODE.indexOf('ensureDateBar();') >= 0
+    && CSS.indexOf('.zt-date-bar input[type=date]') >= 0
+    && CSS.indexOf('color-scheme: dark;') >= 0);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

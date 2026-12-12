@@ -1146,8 +1146,10 @@ body.zt-fenshi-open .zt-mini-strip {
     display: grid !important;
     /* v140：仿分类 zt-cls-head-wide——width:100% + 原因列 minmax 弹性吃掉剩余宽度，
        PC 端撑满右侧不留白；窄屏按 min-width 横向滚动而非挤压 */
-    grid-template-columns: 2rem 1.5rem minmax(2.6rem, 2fr) 1.5rem 1.5rem 1.5rem 1.5rem 2rem 2rem 1.5rem !important;
-    min-width: 12rem;
+    /* v163：首次/最后涨停列显示 YY-MM-DD HH:MM:SS（带年份），列宽 1.5→3.4rem */
+    /* v165：封单额后新增成交额/换手率两列（各1.5rem），10列→12列 */
+    grid-template-columns: 2rem 1.5rem minmax(2.6rem, 2fr) 1.5rem 3.4rem 3.4rem 1.5rem 1.5rem 1.5rem 2rem 2rem 1.5rem !important;
+    min-width: 21rem;
     width: 100%;
 }
 .zt-track-grid > div[data-sort] { cursor: pointer; }
@@ -1199,6 +1201,78 @@ body.zt-fenshi-open .zt-mini-strip {
 }
 .zt-track-backtop.show { display: block; }
 .zt-track-backtop:hover { background: #334155; }
+/* TODO87 自建日期条替换原站日期组件（暗色主题，原生 input[type=date] 日历颜色随深色方案） */
+.zt-date-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .12rem;
+    padding: .08rem .12rem;
+    background: rgba(15, 23, 42, .92);
+    color: #e2e8f0;
+}
+.zt-date-bar button {
+    padding: .06rem .14rem;
+    border: 1px solid #475569;
+    border-radius: .24rem;
+    background: #1e293b;
+    color: #93c5fd;
+    font-size: .21rem;
+    cursor: pointer;
+}
+.zt-date-bar button:hover { background: #334155; color: #bfdbfe; }
+.zt-date-bar input[type=date] {
+    padding: .05rem .1rem;
+    border: 1px solid #475569;
+    border-radius: .24rem;
+    background: #1e293b;
+    color: #e2e8f0;
+    font-size: .22rem;
+    color-scheme: dark;   /* 原生日历弹层暗色 */
+}
+/* TODO88 题材涨停日期榜入口：标题行「原因分类」开关左侧，仅题材模式显示 */
+.zt-track-history-btn {
+    padding: .04rem .12rem;
+    border: 1px solid #475569;
+    border-radius: .24rem;
+    background: rgba(30, 41, 59, .9);
+    color: #93c5fd;
+    font-size: .21rem;
+    line-height: 1.4;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.zt-track-history-btn:hover { background: #334155; color: #bfdbfe; }
+/* TODO88 日期榜弹窗（复用 .zt-filter-mask 遮罩；覆盖 .zt-filter-dialog 白底为暗色主题） */
+.zt-history-dialog {
+    width: 6.4rem;
+    max-width: 92vw;
+    background: #1e293b;
+    border: 1px solid #475569;
+    color: #e2e8f0;
+}
+.zt-history-dialog .zt-fd-head { border-bottom-color: #334155; }
+.zt-history-dialog .zt-fd-foot { border-top-color: #334155; }
+.zt-history-dialog .zt-fd-clear { background: #334155; color: #e2e8f0; border-color: #475569; }
+.zt-history-title { font-size: .28rem; font-weight: 600; }
+/* v164：日期榜三列（日期/涨停数/股票列表），股票列表列弹性占宽、单行省略号，hover 看全称 */
+.zt-history-head, .zt-history-row {
+    display: grid;
+    grid-template-columns: 1.3rem .8rem minmax(0, 1fr);
+    align-items: center;
+    font-size: .23rem;
+    padding: .12rem .2rem;
+}
+.zt-history-head { color: #94a3b8; border-bottom: 1px solid #334155; }
+.zt-history-head div { cursor: pointer; }
+.zt-history-head div.on { color: #60a5fa; }
+.zt-history-head div.down::after { content: ' ↓'; }
+.zt-history-head div.up::after { content: ' ↑'; }
+.zt-history-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zt-history-body { max-height: 6rem; overflow-y: auto; }
+.zt-history-row { border-bottom: 1px solid #1e293b; }
+.zt-history-row:nth-child(even) { background: rgba(51, 65, 85, .3); }
+.zt-history-empty { padding: .4rem; text-align: center; color: #94a3b8; font-size: .23rem; }
 /* PC 左侧分类列：搜索框 + 搜索建议（v140：暗色主题化——页面为深色底，
    此前未写背景导致 input 默认白底刺眼） */
 .zt-track-search-wrap { position: relative; padding: .1rem .12rem; }

@@ -2473,7 +2473,7 @@
                 + '<div class="zt-cls-c6" data-sort="type">涨停形态' + sortIcon('type') + '</div>'
                 + '<div class="zt-cls-c7" data-sort="open_num">开板次数' + sortIcon('open_num') + '</div>'
                 + '<div class="zt-cls-c8" data-sort="high_days">最高板' + sortIcon('high_days') + '</div>'
-                + '<div class="zt-cls-c9" data-sort="order_volume">封单量' + sortIcon('order_volume') + '</div>'
+                + '<div class="zt-cls-c9" data-sort="turnover">成交金额' + sortIcon('turnover') + '</div>'
                 + '<div class="zt-cls-c10" data-sort="order_amount">封单额' + sortIcon('order_amount') + '</div>'
                 + '<div class="zt-cls-c11" data-sort="turnover_rate">换手率' + sortIcon('turnover_rate') + '</div>'
                 + '<div class="zt-cls-c12" data-sort="currency_value">流通市值' + sortIcon('currency_value') + '</div>'
@@ -2500,7 +2500,7 @@
                     + '<div class="zt-cls-c6">' + esc(r.limit_up_type || '—') + '</div>'
                     + '<div class="zt-cls-c7">' + (r.open_num === undefined ? '—' : esc(r.open_num)) + '</div>'
                     + '<div class="zt-cls-c8">' + esc(r.high_days || '—') + '</div>'
-                    + '<div class="zt-cls-c9">' + fmtAmt(r.order_volume) + '</div>'
+                    + '<div class="zt-cls-c9">' + fmtAmt(r.turnover) + '</div>'
                     + '<div class="zt-cls-c10">' + fmtAmt(r.order_amount) + '</div>'
                     + '<div class="zt-cls-c11">' + fmtPct(r.turnover_rate) + '</div>'
                     + '<div class="zt-cls-c12">' + fmtAmt(r.currency_value) + '</div>'
@@ -3211,13 +3211,15 @@
      *  本页列布局由定制全量定义，覆盖服务端自定义列配置可接受。 */
     var POOL_BASE_FIELDS = {
         // 涨停池：原站原生 field 顺序（统一接管后列位置恒定，原因/时间列渲染免疫错位）
-        limit_up_pool: ['199112', '10', '9001', '330323', '330324', '330325', '9002', '330329', '133971', '133970', '1968584', '3475914', '9003'],
+        // v165：封单量 133971 → 成交金额 19（用户要求列表显示成交额，封单额 133970 保留）
+        limit_up_pool: ['199112', '10', '9001', '330323', '330324', '330325', '9002', '330329', '19', '133970', '1968584', '3475914', '9003'],
         // 炸板池：显示顺序同涨停池（涨幅,最新,原因,首停,末停,开板次数,...）。
         // 注意必须含 '10'（最新列）：zt_ui_override.css 用 nth-child(3) 隐藏"最新"列
         // （最新价已由 appendPriceSubText 改写为涨幅下方小字），若炸板池缺 10 列，
         // 该规则会错位命中"涨停原因"列将其隐藏（v111 诊断日志+截图定位）。
         open_limit_pool: ['199112', '10', '9001', '330323', '330324', '9002', '48', '1968584', '19', '3475914', '9003'],
-        continuous_limit_pool: ['199112', '10', '9001', '330323', '330324', '9002', '330329', '330325', '133971', '133970', '1968584', '3475914', '3541450'],
+        // v165：连板池同涨停池，封单量 133971 → 成交金额 19（封单额 133970 保留）
+        continuous_limit_pool: ['199112', '10', '9001', '330323', '330324', '9002', '330329', '330325', '19', '133970', '1968584', '3475914', '3541450'],
         // TODO78 扩展：冲刺涨停/跌停池统一处理（原因列顺序同涨停池=插在"最新"列后；
         // 跌停池 330333/330334=首/末跌停时间，vendor 原生即有）
         limit_up: ['199112', '10', '9001', '48', '1968584', '19', '3475914', '9003'],
@@ -3545,6 +3547,10 @@
             ensurePoolBaseList();
             // TODO78：跌停池原因列头显示"跌停原因"
             ensureReasonHeaderName();
+            // TODO87：自建日期条替换原站日期组件（幂等，隐藏原站组件并同步 nowDate）
+            ensureDateBar();
+            var _dateBar = document.getElementById(ZT_DATE_BAR_ID);
+            if (_dateBar && _dateBar.__ztSync) _dateBar.__ztSync();
             // TODO55：最强风口详细/汇总子 tab（幂等注入 + 数据变化才重渲染）
             BestWindSummary.sync();
             // TODO67：涨停分类自建容器（tab 注入；激活态维持隐藏/渲染，签名变化才写 DOM）
@@ -3556,6 +3562,71 @@
         } catch (e) {
             console.warn('涨停聚焦UI适配失败:', e.message);
         }
+    }
+
+    /** ===== TODO87：自建日期条替换原站日期组件 =====
+     *  原站 DatePicker 的日历只覆盖最近12个月，更早日期标记「休市」且 handleSelectClick
+     *  拒绝点击（休市不可选），patch 月份范围也解决不了休市态。改为自建原生日期条：
+     *  隐藏原站 .date-picker，注入 <input type=date> + 上一日/下一日，
+     *  选日期后调用原站根 Vue 的 handleSelectDate(YYYYMMDD)（内部更新 nowDate、emit
+     *  changeRoute 触发数据刷新），保留原站数据链路，只替换日期输入 UI。
+     */
+    var ZT_DATE_BAR_ID = 'ztDateBar';
+    /** 找原站根 Vue（.date-picker 的父组件，暴露 handleSelectDate） */
+    function ztRootVm() {
+        var root = document.querySelector('.date-picker');
+        var vm = root && root.__vue__;
+        var p = vm && vm.$parent;
+        return (p && typeof p.handleSelectDate === 'function') ? p : null;
+    }
+    /** YYYY-MM-DD -> YYYYMMDD / 日期加减天数（跳过周末），返回 YYYY-MM-DD */
+    function ztDateShift(dateStr, delta) {
+        var d = new Date(dateStr + 'T00:00:00');
+        if (isNaN(d.getTime())) return dateStr;
+        d.setDate(d.getDate() + delta);
+        while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + (delta >= 0 ? 1 : -1));
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+            + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    /** 注入日期条（幂等）；同步显示值取原站 nowDate，未就绪时用北京时间 */
+    function ensureDateBar() {
+        var picker = document.querySelector('.date-picker');
+        if (!picker) return;
+        // 隐藏原站组件（保留 DOM 供取 Vue 实例）
+        picker.style.display = 'none';
+        if (document.getElementById(ZT_DATE_BAR_ID)) return;
+        var bar = document.createElement('div');
+        bar.id = ZT_DATE_BAR_ID;
+        bar.className = 'zt-date-bar';
+        bar.innerHTML = '<button type="button" class="zt-date-prev" title="上一交易日">‹ 上一日</button>'
+            + '<input type="date" class="zt-date-input" title="选择任意日期（不受休市表限制）">'
+            + '<button type="button" class="zt-date-next" title="下一交易日">下一日 ›</button>';
+        picker.parentNode.insertBefore(bar, picker);
+        var input = bar.querySelector('.zt-date-input');
+        function commit(val) {
+            var compact = String(val || '').replace(/-/g, '');
+            if (!/^\d{8}$/.test(compact)) return;
+            var vm = ztRootVm();
+            input.value = compact.slice(0, 4) + '-' + compact.slice(4, 6) + '-' + compact.slice(6);
+            if (vm) vm.handleSelectDate(compact);           // 原站刷新链路
+            else try { console.warn('[ZT-DBG] TODO87 原站根 Vue 未就绪，日期=' + compact); } catch (eL) { /* 忽略 */ }
+        }
+        bar.querySelector('.zt-date-prev').addEventListener('click', function () {
+            commit(ztDateShift(input.value || bjToday().slice(0, 4) + '-' + bjToday().slice(4, 6) + '-' + bjToday().slice(6), -1));
+        });
+        bar.querySelector('.zt-date-next').addEventListener('click', function () {
+            commit(ztDateShift(input.value || bjToday().slice(0, 4) + '-' + bjToday().slice(4, 6) + '-' + bjToday().slice(6), 1));
+        });
+        input.addEventListener('change', function () { commit(input.value); });
+        // 原站 nowDate 就绪后同步一次（轮询由 sync 驱动，这里只做值同步）
+        bar.__ztSync = function () {
+            var vm = ztRootVm();
+            var d = vm && vm.nowDate;
+            if (d && /^\d{8}$/.test(String(d)) && input.value !== String(d).replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3')) {
+                input.value = String(d).replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3');
+            }
+        };
+        try { console.log('[ZT-DBG] TODO87 自建日期条已注入'); } catch (eL) { /* 忽略 */ }
     }
 
     /** TODO78 诊断日志（限频 1 秒，避免刷屏）：定位用户环境加载版本/清单状态 */
@@ -3596,7 +3667,7 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=94';
+        link.href = 'vendor/zt_ui_override.css?v=100';  // v165：封单量→成交额 + 涨停追踪新增成交额/换手率列
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -3913,18 +3984,22 @@ var ZtTrack = (function () {
             d0: d0, d0Text: d0 ? (s10.slice(4, 6) + '-' + s10.slice(6, 8)) : '--',
             d0Full: fmtDate(d0), dates10Text: dates10.join('\n'), datesAllText: datesAll.join('\n'),
             ft: arr[3] || '', lt: arr[4] || '',
-            oa: arr[5] || 0, c10: dates10.length, c1y: dates.length, sr: arr[6] || 0
+            oa: arr[5] || 0, c10: dates10.length, c1y: dates.length, sr: arr[6] || 0,
+            turnover: arr[7] || 0, turnoverRate: arr[8] || 0   // v165：成交金额(亿)/换手率(%)
         };
     }
 
-    /** 时间显示：池接口 first/last_limit_up_time 为秒级时间戳字符串（转本地时区 HH:MM:SS，
-     *  面向国内用户本机即北京时间）；兼容历史 "HHMMSS" 压缩格式 */
+    /** 时间显示：缓存 first/last_limit_up_time 为完整秒级时间戳（本地时区），
+     *  v163 按用户要求显示「YY-MM-DD HH:MM:SS」带年份——ft/lt 是首次/最后涨停的真实时间，
+     *  可能是历史某天（与「最近涨停」d0 不同天），不带日期时排序看起来乱序。
+     *  兼容历史 "HHMMSS" 压缩格式（无日期，仅时分秒）。 */
     function fmtTime(t) {
         t = String(t || '');
         if (/^\d{10}$/.test(t)) {
             var d = new Date(parseInt(t, 10) * 1000);
             var p = function (x) { return (x < 10 ? '0' : '') + x; };
-            return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+            return p(d.getFullYear() % 100) + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' '
+                + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
         }
         if (/^\d{6}$/.test(t)) return t.slice(0, 2) + ':' + t.slice(2, 4) + ':' + t.slice(4, 6);
         return '--';
@@ -3968,43 +4043,74 @@ var ZtTrack = (function () {
                 if (stocks[src[i]] && codes.indexOf(src[i]) < 0) codes.push(src[i]);
             }
             if (!codes.length) continue;
-            groups.push({ name: name, codes: codes, date: entry.d, num: entry.n });
+            // v164：h=题材涨停日期榜 [[YYYYMMDD, [股票代码,...]], ...]（降序），
+            // 第二项为当日接口原样代码列表，涨停数=列表长度；最新日期/列表取 h[0]
+            var hist = (entry && entry.h) || [];
+            var latest = hist[0] || [];
+            var latestCodes = Array.isArray(latest[1]) ? latest[1] : [];
+            groups.push({ name: name, codes: codes,
+                date: latest[0] || (entry && entry.d) || 0,
+                num: latestCodes.length || codes.length,
+                history: hist });
             map[name] = codes;
         }
         return map;
     }
+    /** 涨停时间排序键：缓存 ft/lt 原始值就是完整秒级时间戳（如 1764500000），
+     *  直接按时间戳数值排序即「日期+时间」顺序；无效值返回 Infinity 恒排末尾。
+     *  展示侧 fmtTime() 才把它格式化成 HH:MM:SS（不带日期）。 */
+    function trackDateTime(v, key) {
+        var t = Number(v && v[key]);
+        return (isFinite(t) && t > 0) ? t : Infinity;
+    }
     var TRACK_SORTERS = {
         date: function (a, b) { return a.d0 - b.d0; },
+        ft: function (a, b) { return trackDateTime(a, 'ft') - trackDateTime(b, 'ft'); },  // 首次涨停：原始秒级时间戳
+        lt: function (a, b) { return trackDateTime(a, 'lt') - trackDateTime(b, 'lt'); },  // 最后涨停：原始秒级时间戳
         cm: function (a, b) { return a.cm - b.cm; },
         oa: function (a, b) { return a.oa - b.oa; },
+        turnover: function (a, b) { return a.turnover - b.turnover; },        // v165 成交金额(亿)
+        turnoverRate: function (a, b) { return a.turnoverRate - b.turnoverRate; },  // v165 换手率(%)
         c10: function (a, b) { return a.c10 - b.c10; },
         c1y: function (a, b) { return a.c1y - b.c1y; },
         sr: function (a, b) { return a.sr - b.sr; },
         name: function (a, b) { return a.name.localeCompare(b.name, 'zh'); },
-        reason: function (a, b) { return String(a.reason).localeCompare(String(b.reason), 'zh'); }  // v141 用户反馈：原因列支持点击表头排序
+        reason: function (a, b) { return String(a.reason).localeCompare(String(b.reason), 'zh'); }
     };
     function sortRows(rows) {
         var cmp = TRACK_SORTERS[sortKey] || TRACK_SORTERS.date;
         var sign = sortDesc ? -1 : 1;
+        var timeSort = (sortKey === 'ft' || sortKey === 'lt');
         return rows.slice().sort(function (a, b) {
+            // 无效时间恒排末尾，不随降序翻转（与涨停分类 timeVal 同规则）
+            if (timeSort) {
+                var ta = trackDateTime(a, sortKey), tb = trackDateTime(b, sortKey);
+                if (ta === Infinity && tb !== Infinity) return 1;
+                if (tb === Infinity && ta !== Infinity) return -1;
+            }
             var d = cmp(a, b) * sign;
             if (d) return d;
             return a.ft < b.ft ? -1 : (a.ft > b.ft ? 1 : 0);   // 同日按首次涨停时间升序
         });
     }
 
-    /** 排序箭头：与涨停分类 sortIcon 同款结构（复刻原站上下三角，zt-cls-nav 样式复用） */
+    /** 排序箭头：与涨停分类 sortIcon 同款结构（复刻原站上下三角，zt-cls-nav 样式复用）。
+     *  CSS 约定：first-child=上三角（.up 红）、last-child=下三角（.down 红）；
+     *  此前把 up/down 统一加在 last-child 上，升序时给下三角加 up 不生效且上三角恒灰，
+     *  导致箭头错乱——改为按方向分别给对应的三角上色。 */
     function sortIcon(k) {
-        var cls = (sortKey === k) ? (sortDesc ? 'down' : 'up') : '';
-        return '<span class="zt-cls-nav"><i></i><i class="' + cls + '"></i></span>';
+        var active = (sortKey === k);
+        return '<span class="zt-cls-nav"><i class="' + (active && !sortDesc ? 'up' : '') + '"></i>'
+            + '<i class="' + (active && sortDesc ? 'down' : '') + '"></i></span>';
     }
     function headCell(sort, text) {
         return '<div data-sort="' + sort + '">' + text + sortIcon(sort) + '</div>';
     }
     function headCells() {
         return headCell('name', '股票') + headCell('cm', '流通市值') + headCell('reason', '涨停原因')
-            + headCell('date', '最近涨停') + '<div>首次涨停</div>' + '<div>最后涨停</div>'
-            + headCell('oa', '封单额') + headCell('c10', '近10日涨停次数') + headCell('c1y', '近1年涨停次数')
+            + headCell('date', '最近涨停') + headCell('ft', '首次涨停') + headCell('lt', '最后涨停')
+            + headCell('oa', '封单额') + headCell('turnover', '成交额') + headCell('turnoverRate', '换手率')
+            + headCell('c10', '近10日涨停次数') + headCell('c1y', '近1年涨停次数')
             + headCell('sr', '封板率');
     }
     function rowHtml(v) {
@@ -4019,10 +4125,98 @@ var ZtTrack = (function () {
             + '<div>' + fmtTime(v.ft) + '</div>'
             + '<div>' + fmtTime(v.lt) + '</div>'
             + '<div>' + (v.oa > 0 ? v.oa.toFixed(2) : '--') + '</div>'
+            // v165：封单额后新增成交额(亿)与换手率(%)
+            + '<div>' + (v.turnover > 0 ? v.turnover.toFixed(2) : '--') + '</div>'
+            + '<div>' + (v.turnoverRate > 0 ? v.turnoverRate.toFixed(2) + '%' : '--') + '</div>'
             + '<div title="近10日涨停日期：\n' + esc(v.dates10Text) + '">' + v.c10 + '</div>'
             + '<div title="近1年涨停日期：\n' + esc(v.datesAllText) + '">' + v.c1y + '</div>'
             + '<div>' + (v.sr > 0 ? v.sr.toFixed(1) + '%' : '--') + '</div>'
             + '</div>';
+    }
+
+    /** ===== TODO88：题材涨停日期榜弹窗（复用设置弹窗遮罩/对话框样式） ===== */
+    var histSortKey = 'date';      // date=日期 / num=涨停数
+    var histSortDesc = true;       // 默认按日期降序
+    var histGroupName = '';        // 弹窗当前展示的题材名
+    /** 弹窗 DOM 幂等创建；表头点击排序、遮罩/× 关闭 */
+    function ensureHistoryDialog() {
+        if (document.getElementById('ztHistoryMask')) return;
+        var mask = document.createElement('div');
+        mask.id = 'ztHistoryMask';
+        mask.className = 'zt-filter-mask';
+        mask.style.display = 'none';
+        var box = document.createElement('div');
+        box.innerHTML = '<div class="zt-filter-dialog zt-history-dialog">'
+            + '<div class="zt-fd-head"><span class="zt-history-title">题材涨停日期榜</span>'
+            + '<span class="zt-fd-x" title="关闭">×</span></div>'
+            + '<div class="zt-history-head">'
+            + '<div data-hsort="date">涨停日期</div><div data-hsort="num">涨停股票数</div>'
+            + '<div class="zt-history-names">股票列表</div></div>'
+            + '<div class="zt-history-body"></div>'
+            + '<div class="zt-fd-foot"><button class="zt-fd-clear zt-history-close">关闭</button></div>'
+            + '</div>';
+        mask.appendChild(box.firstChild);
+        document.body.appendChild(mask);
+        mask.querySelector('.zt-history-close').addEventListener('click', function () { mask.style.display = 'none'; });
+        mask.querySelector('.zt-fd-x').addEventListener('click', function () { mask.style.display = 'none'; });
+        mask.addEventListener('click', function (e) { if (e.target === mask) mask.style.display = 'none'; });
+        mask.querySelector('.zt-history-head').addEventListener('click', function (e) {
+            var th = e.target.closest && e.target.closest('[data-hsort]');
+            if (!th) return;
+            var k = th.getAttribute('data-hsort');
+            if (histSortKey === k) histSortDesc = !histSortDesc;
+            else { histSortKey = k; histSortDesc = true; }
+            renderHistoryDialog();
+        });
+        mask.__ztOpen = function (groupName) {
+            histGroupName = groupName;
+            renderHistoryDialog();
+            mask.style.display = 'flex';
+        };
+    }
+    /** 代码列表转股票名称（顿号分隔）：查 latest_zt_stock.json 的 stocks[code][0]，
+     *  缓存未收录该代码时回退显示代码本身，保证每日列表始终可读。 */
+    function historyNames(codes) {
+        var arr = Array.isArray(codes) ? codes : [];
+        var names = [];
+        for (var i = 0; i < arr.length; i++) {
+            var code = String(arr[i] || '');
+            var rec = stocks[code];
+            names.push(rec && rec[0] ? String(rec[0]) : code);
+        }
+        return names.join('、');
+    }
+    /** 按当前排序渲染日期榜行（h: [[YYYYMMDD, [code,...]], ...]）：
+     *  涨停股票数列=列表长度，股票列表列=按代码查名称后顿号分隔。 */
+    function renderHistoryDialog() {
+        var mask = document.getElementById('ztHistoryMask');
+        if (!mask) return;
+        var group = null;
+        for (var i = 0; i < groups.length; i++) {
+            if (groups[i].name === histGroupName) { group = groups[i]; break; }
+        }
+        mask.querySelector('.zt-history-title').textContent = '题材涨停日期榜 · ' + histGroupName;
+        var head = mask.querySelectorAll('[data-hsort]');
+        for (var j = 0; j < head.length; j++) {
+            var k = head[j].getAttribute('data-hsort');
+            head[j].className = (k === histSortKey) ? (histSortDesc ? 'on down' : 'on up') : '';
+        }
+        var rows = ((group && group.history) || []).slice();
+        rows.sort(function (a, b) {
+            var av = histSortKey === 'num' ? (Array.isArray(a[1]) ? a[1].length : 0) : Number(a[0]);
+            var bv = histSortKey === 'num' ? (Array.isArray(b[1]) ? b[1].length : 0) : Number(b[0]);
+            var d = av - bv;
+            return histSortDesc ? -d : d;
+        });
+        mask.querySelector('.zt-history-body').innerHTML = rows.length
+            ? rows.map(function (r) {
+                var codes = Array.isArray(r[1]) ? r[1] : [];
+                return '<div class="zt-history-row"><div>' + esc(String(r[0])) + '</div>'
+                    + '<div>' + codes.length + '</div>'
+                    + '<div class="zt-history-names" title="' + esc(historyNames(codes)) + '">'
+                    + esc(historyNames(codes)) + '</div></div>';
+            }).join('')
+            : '<div class="zt-history-empty">该题材暂无涨停日期数据（需重新全量生成题材缓存）</div>';
     }
 
     function sideHtml() {
@@ -4071,9 +4265,10 @@ var ZtTrack = (function () {
         if (!slice.length) body = '<div class="zt-track-empty">该分类暂无数据</div>';
         panel.querySelector('.zt-cls-head-wrap').innerHTML =
             '<div class="zt-cls-mainhead"><span>涨停追踪 · ' + esc(curGroup) + '（' + rows.length + '）<em class="zt-track-date">数据: '
-            + esc(dataDate || '--') + ' dbg[s=' + (stocks ? Object.keys(stocks).length : 0)
-            + ' r=' + (reasonMap ? Object.keys(reasonMap).length : 0)
-            + ' g=' + groups.length + ']</em></span>'
+            + esc(dataDate || '--') + '</em></span>'
+            // TODO88：题材涨停日期榜入口，放在「原因分类」开关左侧（标题行）
+            + (!reasonMode ? '<button type="button" class="zt-track-history-btn" '
+                + 'title="查看当前题材的涨停日期及涨停股票数">题材涨停日期榜</button>' : '')
             // TODO86：原因分类开关（默认关闭=按题材；与涨停分类同款 CSS，位置在标题行）
             + '<label class="zt-cls-reason-toggle" title="开启后按涨停原因分类；关闭后按题材分类（latest_sector_zt_stock.json）">'
             + '<input type="checkbox" class="zt-cls-reason-ck"' + (reasonMode ? ' checked' : '') + '>原因分类</label></div>';
@@ -4128,6 +4323,7 @@ var ZtTrack = (function () {
     }
 
     function bindPanel(p) {
+        ensureHistoryDialog();  // TODO88：题材涨停日期榜弹窗（幂等）
         // TODO86：原因分类开关 change 委托（标题行随 render 重建，故委托到 panel）
         p.addEventListener('change', function (e) {
             var ck = e.target && e.target.closest && e.target.closest('.zt-cls-reason-ck');
@@ -4139,6 +4335,13 @@ var ZtTrack = (function () {
             if (t && p.contains(t)) {
                 var sideWrap = p.querySelector('.zt-cls-side');
                 if (sideWrap) sideWrap.scrollTop = 0;   // 一键回分类列表顶部
+                return;
+            }
+            // TODO88：题材涨停日期榜入口（sideHtml 每次 render 重建，事件委托到 panel）
+            t = e.target.closest('.zt-track-history-btn');
+            if (t && p.contains(t)) {
+                var mask = document.getElementById('ztHistoryMask');
+                if (mask && mask.__ztOpen) mask.__ztOpen(curGroup);
                 return;
             }
             t = e.target;
