@@ -73,9 +73,9 @@ assert('连板天梯原因写入防 MutationObserver 重入',
 assert('涨停原因兜底函数为顶层共用实现',
     CODE.indexOf('function reasonText(row)') >= 0
     && (CODE.match(/function reasonText\(/g) || []).length === 1);
-assert('分类缓存使用 v2 键且写入受16点门槛约束',
-    CODE.indexOf("cacheRead('zt_cls_board_v2_', date)") >= 0
-    && CODE.indexOf("cacheWrite('zt_cls_board_v2_', date,") >= 0
+assert('分类缓存使用 v3 键（带 rise/board_name 元信息）且写入受16点门槛约束',
+    CODE.indexOf("cacheRead('zt_cls_board_v3_', date)") >= 0
+    && CODE.indexOf("cacheWrite('zt_cls_board_v3_', date,") >= 0
     && CODE.indexOf('!boardCacheSettled(date)) return;') >= 0);
 // TODO84：ozone rank 接口实测已开放 CORS（动态回显 Origin），改为直连不再走代理
 assert('rank 接口直连不改写（TODO84 CORS 放行）', (() => {
@@ -277,10 +277,10 @@ assert('涨停原因列支持点击表头排序',
     && CODE.indexOf("headCell('reason', '涨停原因')") >= 0);
 assert('涨停追踪排序箭头方向正确：升序给上三角 up、降序给下三角 down（不再统一加 last-child）',
     (CODE.match(/var active = \(sortKey === k\);[\s\S]{0,260}\(active && !sortDesc \? 'up' : ''\)[\s\S]{0,120}\(active && sortDesc \? 'down' : ''\)/g) || []).length === 1);
-assert('首次/最后涨停时间列显示带年份的 YY-MM-DD HH:MM:SS（时间戳自带日期，排序显示一致）',
-    CODE.indexOf("return p(d.getFullYear() % 100) + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' '") >= 0
-    && CODE.indexOf("+ p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());") >= 0
-    && CSS.indexOf('1.5rem 3.4rem 3.4rem 1.5rem') >= 0);
+assert('首次/最后涨停时间列恢复 HH:MM:SS，完整日期由 title/tip 展示（排序仍按原始时间戳）',
+    CODE.indexOf("return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());") >= 0
+    && CODE.indexOf("return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' '") >= 0
+    && CSS.indexOf('1.5rem 1.5rem 1.5rem 1.5rem') >= 0);
 assert('首次/最后涨停列头可排序，直接按原始秒级时间戳排序（展示才格式化成时分秒）',
     CODE.indexOf('function trackDateTime(v, key)') >= 0
     && CODE.indexOf('return (isFinite(t) && t > 0) ? t : Infinity;') >= 0
@@ -430,7 +430,7 @@ assert('TODO88 题材涨停日期榜：h 透传 + 标题行原因分类左侧按
     && CSS.indexOf('.zt-history-row') >= 0);
 assert('v164 日期榜新增股票列表列：按 code 查名称顿号分隔，涨停数=代码列表长度',
     CODE.indexOf('function historyNames(codes)') >= 0
-    && CODE.indexOf("var rec = stocks[code];") >= 0
+    && CODE.indexOf("var rec = (stocks || {})[code];") >= 0
     && CODE.indexOf("names.push(rec && rec[0] ? String(rec[0]) : code);") >= 0
     && CODE.indexOf("return names.join('、');") >= 0
     && CODE.indexOf("'<div class=\"zt-history-names\">股票列表</div></div>'") >= 0
@@ -457,7 +457,7 @@ assert('v165 涨停追踪新增成交额/换手率两列 + 排序 + 九元组读
     && CODE.indexOf("headCell('turnoverRate', '换手率')") >= 0
     && CODE.indexOf("(v.turnover > 0 ? v.turnover.toFixed(2) : '--')") >= 0
     && CODE.indexOf("(v.turnoverRate > 0 ? v.turnoverRate.toFixed(2) + '%' : '--')") >= 0
-    && /grid-template-columns:\s*2rem\s+1\.5rem\s+minmax\(2\.6rem,\s*2fr\)\s+1\.5rem\s+3\.4rem\s+3\.4rem\s+1\.5rem\s+1\.5rem\s+1\.5rem\s+2rem\s+2rem\s+1\.5rem/.test(CSS));
+    && /grid-template-columns:\s*2rem\s+1\.5rem\s+minmax\(2\.6rem,\s*2fr\)\s+1\.5rem\s+1\.5rem\s+1\.5rem\s+1\.5rem\s+1\.5rem\s+1\.5rem\s+2rem\s+2rem\s+1\.5rem/.test(CSS));
 assert('TODO87 自建日期条替换原站组件：隐藏原站 date-picker + 原生日期输入 + 上一日/下一日 + 原站刷新链路',
     CODE.indexOf('function ensureDateBar()') >= 0
     && CODE.indexOf('picker.style.display = \'none\';') >= 0
@@ -467,6 +467,93 @@ assert('TODO87 自建日期条替换原站组件：隐藏原站 date-picker + �
     && CODE.indexOf('ensureDateBar();') >= 0
     && CSS.indexOf('.zt-date-bar input[type=date]') >= 0
     && CSS.indexOf('color-scheme: dark;') >= 0);
+
+// ---------- v166 TODO89 日期榜弹窗 / 时间提示 / 空池降级 ----------
+assert('TODO89 日期榜弹窗加宽 + 股票列表完整换行 + 仅纵向滚动',
+    /\.zt-history-dialog\s*\{[\s\S]{0,160}width:\s*14rem[\s\S]{0,80}max-width:\s*94vw/.test(CSS)
+    && /\.zt-history-names\s*\{[^}]*white-space:\s*normal[^}]*word-break:\s*break-all/.test(CSS)
+    && /\.zt-history-body\s*\{[^}]*overflow-y:\s*auto[^}]*overflow-x:\s*hidden/.test(CSS));
+assert('TODO89 三列 hover title + 点击 tip（移动端）绑定完整',
+    CODE.indexOf('class="zt-track-tip-cell" title="') >= 0
+    && CODE.indexOf('data-tip="首次涨停：') >= 0
+    && CODE.indexOf('data-tip="最后涨停：') >= 0
+    && CODE.indexOf("var tipCell = e.target.closest && e.target.closest('.zt-track-tip-cell');") >= 0
+    && CODE.indexOf("tip.id = 'ztTrackTip';") >= 0
+    && CODE.indexOf('tip.__ztTimer = setTimeout(function () { tip.style.display = \'none\'; }, 3000);') >= 0
+    && CSS.indexOf('.zt-track-tip-cell { cursor: pointer; }') >= 0);
+const TRACK = ctx.__ZT_TRACK__;
+const ts166 = Math.floor(new Date(2026, 0, 2, 3, 4, 5).getTime() / 1000);
+assert('TODO89 fmtTime 只显示 HH:MM:SS、fmtTimeFull 显示完整日期时间（排序不受影响）',
+    !!TRACK && typeof TRACK.fmtTime === 'function' && typeof TRACK.fmtTimeFull === 'function'
+    && TRACK.fmtTime(String(ts166)) === '03:04:05'
+    && TRACK.fmtTimeFull(String(ts166)) === '2026-01-02 03:04:05'
+    && TRACK.fmtTime('093015') === '09:30:15'
+    && typeof TRACK.ensureCache === 'function');
+assert('TODO89 parseBoardGroup 透传逐股 rise / board_name / stock_name',
+    parsed.meta['600519'].rise === 10.01
+    && parsed.meta['600519'].boardName === '人形机器人'
+    && parsed.meta['600519'].name === '贵州茅台');
+assert('TODO89 池接口无数据时「全部」回退题材代码全集',
+    C.pickCodes(parsed.groups, [], '__all__').join(',') === '600519,000001,300001');
+C.inject(PAYLOAD, [], '20250127');
+const fr166 = C.fallbackRow('600519');
+const bnPayload166 = {
+    status_code: 0,
+    data: { tab_list: [{ tab_name: '机器人', stock_num: 1, board_list: [{
+        board_name: '二板', board_num: 2,
+        tab_data: [{ stock_code: '600519', stock_name: '贵州茅台', rise: 10.01 }]
+    }] }] }
+};
+assert('TODO89 空池降级行：涨幅取 rise、最高板取 board_name，依赖池字段留空',
+    fr166.code === '600519' && fr166.name === '贵州茅台' && fr166.change_rate === 10.01
+    && fr166.high_days === '人形机器人' && fr166.high_days_value === 0
+    && fr166.limit_up_type === '' && fr166.latest === ''
+    && C.boardNumOf('二板') === 2 && C.boardNumOf('首板') === 1 && C.boardNumOf('3天3板') === 3
+    && C.parse(bnPayload166).meta['600519'].boardNum === 2);
+assert('TODO89 空池时题材分组不被过滤 + 降级缓存复用 ZtTrack',
+    CODE.indexOf('boardGroups = (!ztCodes || !ztCodes.length) ? parsed : filterBoardGroupsByPool(parsed, ztCodes);') >= 0
+    && CODE.indexOf("api.ensureCache().then(function (d)") >= 0
+    && CODE.indexOf('fallbackDate = \'\';   // TODO89：换日后允许重新加载降级缓存') >= 0);
+
+// ---------- v167 用户反馈：空池分组过滤错位 + 日期榜加宽/高频红字 ----------
+assert('v167 空池时不再用空涨停池过滤分组（避免降级数据/分组错位）',
+    CODE.indexOf('boardGroupsRaw && ztCodes.length && boardFilteredVersion !== ztVersion') >= 0
+    && CODE.indexOf('var allCount = ztCodes.length;') >= 0
+    && CODE.indexOf('allCount = Object.keys(seen).length;') >= 0);
+const hist167 = [
+    [20260101, ['000001', '000002', '000003', '000004', '000005', '000006', '000007']],
+    [20260102, ['000001', '000002', '000003', '000004', '000005', '000006']],
+    [20260103, ['000001', '000002', '000003', '000004', '000005']]
+];
+const hot167 = TRACK.historyHotCodes(hist167);
+const hotHtml167 = TRACK.historyNamesHtml(['000001', '000006'], hot167);
+assert('TODO88.1 高频前5股票统计（次数降序，同次数按首次出现顺序，仅取前5）',
+    !!hot167['000001'] && !!hot167['000002'] && !!hot167['000003']
+    && !!hot167['000004'] && !!hot167['000005']
+    && !hot167['000006'] && !hot167['000007']
+    && hotHtml167.indexOf('<span class="zt-history-hot">000001</span>') >= 0
+    && hotHtml167.indexOf('000006') >= 0
+    && hotHtml167.indexOf('<span class="zt-history-hot">000006') < 0
+    && CODE.indexOf('historyNamesHtml(codes, hotCodes)') >= 0
+    && CSS.indexOf('.zt-history-hot { color: #f87171 !important; font-weight: 600; }') >= 0);
+
+// ---------- v168 日期榜红字前N可在涨停聚焦设置弹窗调整 ----------
+assert('v168 设置弹窗新增「日期榜红字前N」并回填/保存/限幅 1~20',
+    CODE.indexOf('data-k="historyTopN" type="number" min="1" max="20"') >= 0
+    && CODE.indexOf('if (hn) hn.value = s.historyTopN;') >= 0
+    && CODE.indexOf('historyTopN: hn') >= 0
+    && CODE.indexOf('Math.max(HISTORY_TOP_N_MIN, Math.min(HISTORY_TOP_N_MAX, hn))') >= 0
+    && CODE.indexOf('Math.min(topN, ranked.length)') >= 0);
+assert('v168 设置默认前5且桥接给独立 IIFE 的涨停追踪',
+    !!ctx.__ZT_SETTINGS__ && ctx.__ZT_SETTINGS__().historyTopN === 5
+    && CODE.indexOf('window.__ZT_SETTINGS__ = getRefreshSettings;') >= 0);
+const origSettings168 = ctx.__ZT_SETTINGS__;
+ctx.__ZT_SETTINGS__ = function () { return { historyTopN: 2 }; };
+const hot2_168 = TRACK.historyHotCodes(hist167);
+ctx.__ZT_SETTINGS__ = origSettings168;
+assert('v168 前N改为2时日期榜仅前2只股票红字',
+    !!hot2_168['000001'] && !!hot2_168['000002']
+    && !hot2_168['000003'] && !hot2_168['000004'] && !hot2_168['000005']);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);
