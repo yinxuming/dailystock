@@ -241,11 +241,25 @@
         '9003': 'limit_up_suc_rate'
     };
 
+    /** v174：判定是否为"完整涨停池行"。涨停池接口行含 330323/330324（首末涨停时间）、
+     *  9002（开板次数）、19（成交金额=turnover）等字段；其他池行可能缺其中部分。
+     *  兼容两种键名：接口原始 field id 与驼峰语义名（缓存快照两者都可能出现）。
+     *  放在外层作用域，供 capturePoolResponse（写入保护）与 ZtClassify（缓存恢复过滤）共用。
+     *  v174：把成交金额(19/turnover)纳入判定——仅缺该字段的残缺行曾导致分类页只有
+     *  成交金额一列空白（首末停/开板次数正常），partial 统计漏报。 */
+    function isFullPoolRow(row) {
+        if (!row || typeof row !== 'object') return false;
+        var hasFirst = row['330323'] !== undefined || row.first_limit_up_time !== undefined;
+        var hasLast = row['330324'] !== undefined || row.last_limit_up_time !== undefined;
+        var hasOpen = row['9002'] !== undefined || row.open_num !== undefined;
+        var hasTurnover = row['19'] !== undefined || row.turnover !== undefined;
+        // 含首/末涨停之一、开板次数、成交金额，视为涨停池完整行
+        return (hasFirst || hasLast) && hasOpen && hasTurnover;
+    }
+
     function syncPoolRenderedColumns() {
-        // 当前激活池（自建栏 .on 状态为 UI 真相）；仅接管定义了基线的池
-        var activeTab = document.querySelector('.zt-cls-tabs .zt-cls-tab.on');
-        var activeIdx = activeTab ? (parseInt(activeTab.getAttribute('data-i'), 10) || 0) : 0;
-        var pool = TAB_VALUES[activeIdx] || '';
+        // 当前激活池（自建栏 .on 状态为 UI 真相，v170 统一映射 TAB_LABELS→TAB_VALUES）；仅接管定义了基线的池
+        var pool = activePoolFromTab();
         var base = POOL_BASE_FIELDS[pool];
         if (!base) return;
         var tl = document.querySelector('.stcokList-box .table-wrapper .tab-item .tab-left');
@@ -455,27 +469,34 @@
     function ensurePoolBaseList() {
         cleanPoolListCache();
         if (Date.now() - POOL_LIST_GUARD_AT < 2000) return; // 防抖
-        var activeTab = document.querySelector('.zt-cls-tabs .zt-cls-tab.on');
-        var activeIdx = activeTab ? (parseInt(activeTab.getAttribute('data-i'), 10) || 0) : 0;
-        var pool = TAB_VALUES[activeIdx] || '';
+        var pool = activePoolFromTab(); // v170：统一映射，修正冲刺涨停/炸板池的池类型误判
         var base = POOL_BASE_FIELDS[pool];
         if (!base) return;
         // 全部清单实例（数据+列头）：劫持 getUserList（幂等）+ 偏离基线即重置
+        // TODO89.3 修复：列头 swiper 实例的 nowType 可能停留在上一池（如从涨停池切到炸板池），
+        // 原逻辑用 nowType 过滤会漏掉它 → 列头沿用旧清单、数据用新清单 → 炸板池列数据错位。
+        // 改为只按「当前可见」过滤：隐藏 tab 的实例不动，可见的列头/数据实例统一纠偏。
         var targets = getAllListInstances();
+        var refetchInst = null;
         for (var i = 0; i < targets.length; i++) {
             var t = targets[i];
-            if (!t || t.nowType !== pool) continue;
+            if (!t) continue;
+            var el = t.$el;
+            var visible = !el || !!(el.offsetWidth || el.offsetHeight
+                || (el.getClientRects && el.getClientRects().length));
+            if (!visible) continue;
             hookUserList(t);
             if (!resetListToBase(t, pool)) continue;
-            dbg('guard reset ' + pool + ' cur=' + t.tabListNameRender.join(',') + ' -> base=' + base.join(','));
+            dbg('guard reset ' + pool + ' nowType=' + (t.nowType || '?')
+                + ' cur=' + t.tabListNameRender.join(',') + ' -> base=' + base.join(','));
+            if (!refetchInst && typeof t.getTableInitData === 'function') refetchInst = t;
+        }
+        if (refetchInst) {
             POOL_LIST_GUARD_AT = Date.now();
-            if (typeof t.getTableInitData === 'function') {
-                try {
-                    resetPoolLoadLock(t);
-                    t.getTableInitData();
-                } catch (e) { /* 重拉失败保持现状 */ }
-            }
-            return; // 一帧只处理一个实例
+            try {
+                resetPoolLoadLock(refetchInst);
+                refetchInst.getTableInitData();
+            } catch (e) { /* 重拉失败保持现状 */ }
         }
     }
 
@@ -484,9 +505,7 @@
      *  文本为"涨停原因"的列头改为"跌停原因"，切回其他池改回"涨停原因"（vendor patch 若
      *  恢复原文，下一帧自动再改）。 */
     function ensureReasonHeaderName() {
-        var activeTab = document.querySelector('.zt-cls-tabs .zt-cls-tab.on');
-        var activeIdx = activeTab ? (parseInt(activeTab.getAttribute('data-i'), 10) || 0) : 0;
-        var pool = TAB_VALUES[activeIdx] || '';
+        var pool = activePoolFromTab(); // v170：跌停池(data-i=6)需映射为 TAB_VALUES[5]，原文案判定失效
         var want = pool === 'lower_limit_pool' ? '跌停原因' : '涨停原因';
         var heads = document.querySelectorAll('.stcokList-box .swiper-table-item');
         Array.prototype.forEach.call(heads, function (el) {
@@ -503,6 +522,21 @@
      *  TODO74 修复：外层 triggerDataRefresh 引用闭包内变量会 ReferenceError 且被 try/catch 吞掉，
      *  导致刷新触发后实际不执行任何动作） */
     var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];
+
+    /** v170：自建 tab 栏 data-i（TAB_LABELS 下标）→ 原站池类型值（TAB_VALUES 下标）的唯一映射。
+     *  TAB_LABELS 在 idx1/2 多插了「涨停分类/涨停追踪」两个自建项，池 tab 必须偏移一位：
+     *  idx0→涨停池(limit_up_pool)、idx3→冲刺涨停(limit_up)、idx4→连板池(continuous_limit_pool)、
+     *  idx5→炸板池(open_limit_pool)、idx6→跌停池(lower_limit_pool)。
+     *  历史 bug：syncPoolRenderedColumns / ensurePoolBaseList / ensureReasonHeaderName 直接用
+     *  TAB_VALUES[data-i]（未偏移），冲刺涨停按连板池 13 字段基线接管 8 字段池、炸板池按跌停池
+     *  7 字段基线接管 11 字段池，导致列错位/不显示（日志 sync continuous_limit_pool slides=9）。
+     *  统一走本函数纠偏，避免各处重复实现映射。 */
+    function activePoolFromTab() {
+        var activeTab = document.querySelector('.zt-cls-tabs .zt-cls-tab.on');
+        var activeIdx = activeTab ? (parseInt(activeTab.getAttribute('data-i'), 10) || 0) : 0;
+        var vIdx = activeIdx > 2 ? activeIdx - 1 : activeIdx;
+        return TAB_VALUES[vIdx] || '';
+    }
 
     // ===== TODO74：盘中定时刷新 =====
     // 目标：停留在涨停聚焦页面（涨停强度 / 最强风口 / 连板天梯）且处于当前交易日盘中时，
@@ -807,8 +841,15 @@
                 rowData[code] = row;
                 if (row.name) rowNameIndex[String(row.name).trim()] = code;
                 // TODO67：涨停池代码顺序表（排除冲刺/连板/炸板/跌停池）+ 全量行缓存源
+                // v173：若新到的涨停池行残缺（如目标交易日为未来日的空壳响应），而内存已有
+                // 完整行，保留完整行——避免分类页首末停/形态/开板次数/封单额列被清空。
                 if (isZtPool) {
-                    ztPoolRows[code] = row;
+                    var oldPoolRow = ztPoolRows[code];
+                    if (!isFullPoolRow(row) && isFullPoolRow(oldPoolRow)) {
+                        rowData[code] = oldPoolRow;   // rowData 同步保持完整，避免筛选读到残缺行
+                    } else {
+                        ztPoolRows[code] = row;
+                    }
                     if (ztCodes.indexOf(code) < 0) { ztCodes.push(code); ztChanged = true; }
                 }
                 captured = true;
@@ -2327,7 +2368,9 @@
             lsSet(prefix + date, JSON.stringify(o));
         }
 
-        /** 从本机缓存恢复涨停池全量行（只恢复已确认全部分页的快照；当日缓存 TTL 内有效） */
+        /** 从本机缓存恢复涨停池全量行（只恢复已确认全部分页的快照；当日缓存 TTL 内有效）
+         *  v173：只恢复"完整涨停池行"（含 first_limit_up_time 字段）。残缺快照（冲刺涨停等
+         *  其他池行混入、或半量快照）不得覆盖内存里的完整实时数据，否则分类专有列全空。 */
         function tryRestorePoolCache() {
             // TODO72：交易时段内一律不读本地涨停池缓存，页面数据只来自实时接口
             if (isTradingSession(bjToday())) return false;
@@ -2339,6 +2382,9 @@
             // complete 标记可防止历史版本只缓存到第 1 页就被复用
             if (!c || !c.rows || c.complete !== true || c.v !== 2) return false;
             for (var code in c.rows) {
+                // v173：只恢复完整涨停池行。残缺行（其他池混入，缺 first_limit_up_time 等
+                // 涨停池专有字段）不得写回 ztPoolRows，避免分类页专有列空白。
+                if (!isFullPoolRow(c.rows[code])) continue;
                 rowData[code] = c.rows[code];
                 ztPoolRows[code] = c.rows[code];
                 var pv = c.rows[code].time_preview;
@@ -2544,16 +2590,25 @@
         function clsRows() {
             var codes = pickCodes(boardGroups && boardGroups.groups, ztCodes, state.theme);
             var rows = [];
+            // v172 诊断（限频 3 秒）：涨停池专属行缺失统计。缺失会被 fallbackRow 兜底，
+            // 表现为涨停池专有列全空——定位"分类→追踪→分类数据不显示"用。
+            var nowD = Date.now();
+            var miss = 0;
             for (var i = 0; i < codes.length; i++) {
-                // 分类面板固定使用涨停池行；其他池响应可能覆盖 rowData，不能直接用
-                var r = ztPoolRows[codes[i]] || rowData[codes[i]];
-                if (!r && codes[i]) {
-                    // TODO89：较早日期 limit_up_pool 无数据，用题材+缓存构造降级行
-                    r = fallbackRow(codes[i]);
-                    ensureFallbackCache();
-                }
+                // v172 修复：分类行只能用涨停池专属 ztPoolRows。原逻辑 `|| rowData[code]`
+                // 会退到共享 rowData——切到冲刺涨停/其他池后其响应覆盖同名 code 的行，
+                // 涨停池专有字段（首末停/形态/开板次数/封单额）丢失 → 专有列全空；
+                // 重进涨停池重新捕获才恢复。缺行一律走降级行，绝不读被污染的共享行。
+                var r = ztPoolRows[codes[i]];
+                if (!r && codes[i]) { miss++; r = fallbackRow(codes[i]); }
                 if (r) rows.push(r);
             }
+            if (miss && nowD - CLS_MISS_LOG_AT > 3000) {
+                CLS_MISS_LOG_AT = nowD;
+                try { console.log('[ZT-CLS] clsRows miss pool rows=' + miss + '/' + codes.length
+                    + ' theme=' + state.theme + ' (fallback used, check ztPoolRows capture)'); } catch (eLog) { /* 忽略 */ }
+            }
+            if (miss) ensureFallbackCache();   // 降级行依赖追踪缓存，确保已加载（一次去重）
             if (state.sortKey) rows = sortRows(rows, state.sortKey, state.sortDesc);
             return rows;
         }
@@ -2769,7 +2824,9 @@
         function ensurePanel() {
             var box = document.querySelector('.stcokList-box');
             if (!box) return null;
-            var panel = box.querySelector('.zt-cls-panel');
+            // v171：ZtTrack 面板 class 为「zt-cls-panel zt-track-panel」，追踪先创建时
+            // 原选择器会误命中它 → 两模块共用同一 DOM 互相覆写（分类 tab 选中却显示追踪菜单）
+            var panel = box.querySelector('.zt-cls-panel:not(.zt-track-panel)');
             if (!panel) {
                 panel = document.createElement('div');
                 panel.className = 'zt-cls-panel';
@@ -2823,7 +2880,19 @@
         function activate() {
             if (window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive()) window.__ZT_TRACK__.hide();  // TODO85 互斥
             if (!ensureTab()) return;
-            tryRestorePoolCache();   // 先复用已定型日的池缓存（当日 TTL 内也可复用）
+            var restored = tryRestorePoolCache();
+            // v173 诊断：统计 ztPoolRows 中"残缺行"数量（code 在但缺涨停池专有字段）——
+            // 区分「行缺失(miss)」与「行残缺(partial)」两种导致专有列空白的不同根因。
+            var missPoolRows = 0;
+            var partialRows = 0;
+            for (var ci = 0; ci < ztCodes.length; ci++) {
+                var crow = ztPoolRows[ztCodes[ci]];
+                if (!crow) { missPoolRows++; continue; }
+                if (!isFullPoolRow(crow)) partialRows++;
+            }
+            try { console.log('[ZT-CLS] activate pool rows=' + Object.keys(ztPoolRows).length
+                + ' codes=' + ztCodes.length + ' miss=' + missPoolRows + ' partial=' + partialRows
+                + ' cacheRestored=' + restored); } catch (eLog) { /* 忽略 */ }
             // 分类数据源只允许来自涨停池接口/缓存；读取当前 DOM 会把连板池/炸板池代码误当涨停池行
             if (!ztCodes.length) {
                 var boxVm = document.querySelector('.stcokList-box');
@@ -3074,6 +3143,7 @@
 
         /** applyUiOverrides 主流程调用：注入 tab；激活态时维持隐藏与渲染 */
         var CLS_SYNC_LAST = 0;
+        var CLS_MISS_LOG_AT = 0;   // v172：clsRows 缺涨停池专属行诊断日志限频
         function sync() {
             if (!ensureTab()) return;
             if (!state.active) return;
@@ -4423,7 +4493,9 @@ var ZtTrack = (function () {
     }
 
     function render() {
-        if (!panel) return;
+        // v171：两个面板 DOM 独立后，追踪的非激活异步回调（toggle 加载完成、原因分类切换）
+        // 仍可能抵达 render；不加激活态守卫会覆写已切回的分类面板（用户反馈菜单串台根因之一）
+        if (!active || !panel || panel.style.display === 'none') return;
         // Vue 盘中轮询会重渲染原站节点（display 恢复）——render 是数据加载后的收口点，
         // 幂等重藏一次原站表头/表体，避免追踪面板上方再浮出一条原站列头
         if (active) hideOriginal(true);

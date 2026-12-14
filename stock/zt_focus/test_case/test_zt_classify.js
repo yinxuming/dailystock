@@ -555,5 +555,73 @@ assert('v168 前N改为2时日期榜仅前2只股票红字',
     !!hot2_168['000001'] && !!hot2_168['000002']
     && !hot2_168['000003'] && !hot2_168['000004'] && !hot2_168['000005']);
 
+// ---------- v169 炸板池列头/数据清单不同步修复 ----------
+assert('v169 列清单守卫按可见实例纠偏（列头 nowType 滞后不再漏掉）',
+    CODE.indexOf('if (!visible) continue;') >= 0
+    && CODE.indexOf("dbg('guard reset ' + pool + ' nowType=' + (t.nowType || '?')") >= 0
+    && CODE.indexOf("if (!refetchInst && typeof t.getTableInitData === 'function') refetchInst = t;") >= 0
+    && CODE.indexOf('if (!t || t.nowType !== pool) continue;') < 0);
+assert('v169 炸板池 11 列基线顺序正确（最新列必须存在，避免 nth-child(3) 误藏原因列）',
+    CODE.indexOf("open_limit_pool: ['199112', '10', '9001', '330323', '330324', '9002', '48', '1968584', '19', '3475914', '9003']") >= 0);
+
+// ---------- v170 tab 索引映射修复：冲刺涨停/炸板池池类型误判 ----------
+assert('v170 三处同步函数统一走 activePoolFromTab（无残留 TAB_VALUES[activeIdx]）',
+    CODE.indexOf('function activePoolFromTab() {') >= 0
+    && (CODE.match(/var pool = activePoolFromTab\(\);/g) || []).length === 3
+    && CODE.indexOf('TAB_VALUES[activeIdx]') < 0
+    && CODE.indexOf('var vIdx = activeIdx > 2 ? activeIdx - 1 : activeIdx;') >= 0);
+// 用桩 DOM 真实执行映射函数，验证各自建 tab 下标→原站池类型，避免只做字符串匹配
+(function () {
+    const m = CODE.match(/function activePoolFromTab\(\) \{[\s\S]*?\n    \}/);
+    if (!m) { assert('v170 映射函数可被提取执行', false); return; }
+    let curIdx = 0;
+    const sandbox = {
+        document: {
+            querySelector: function () {
+                return { getAttribute: function () { return String(curIdx); } };
+            }
+        },
+        parseInt: parseInt,
+        TAB_VALUES: ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool']
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(m[0] + '\nthis.__fn = activePoolFromTab;', sandbox);
+    const expect = {
+        0: 'limit_up_pool', 3: 'limit_up', 4: 'continuous_limit_pool',
+        5: 'open_limit_pool', 6: 'lower_limit_pool'
+    };
+    let ok = true;
+    Object.keys(expect).forEach(function (k) {
+        curIdx = Number(k);
+        if (sandbox.__fn() !== expect[k]) ok = false;
+    });
+    assert('v170 映射：冲刺涨停(3)→limit_up、连板池(4)→continuous_limit_pool、炸板池(5)→open_limit_pool、跌停池(6)→lower_limit_pool', ok);
+})();
+
+// ---------- v171 涨停分类/追踪面板 DOM 串台修复 ----------
+assert('v171 分类面板选择器排除追踪面板（两模块不再共用同一 DOM）',
+    CODE.indexOf("var panel = box.querySelector('.zt-cls-panel:not(.zt-track-panel)');") >= 0
+    && CODE.indexOf("panel.className = 'zt-cls-panel zt-track-panel';") >= 0);
+assert('v171 追踪渲染加激活态守卫（异步回调不覆写已切回的分类页）',
+    CODE.indexOf("if (!active || !panel || panel.style.display === 'none') return;") >= 0
+    && CODE.indexOf('function render() {') >= 0);
+
+// ---------- v172 分类→追踪→分类专有列空修复 ----------
+assert('v172 分类行只用涨停池专属 ztPoolRows（不再退到共享 rowData）',
+    CODE.indexOf('var r = ztPoolRows[codes[i]];') >= 0
+    && CODE.indexOf('var r = ztPoolRows[codes[i]] || rowData[codes[i]];') < 0
+    && CODE.indexOf("console.log('[ZT-CLS] clsRows miss pool rows='") >= 0);
+assert('v173 缓存恢复只写完整涨停池行（残缺行不覆盖实时数据）',
+    CODE.indexOf('function isFullPoolRow(row) {') >= 0
+    && CODE.indexOf('if (!isFullPoolRow(c.rows[code])) continue;') >= 0
+    && CODE.indexOf('if (!isFullPoolRow(row) && isFullPoolRow(oldPoolRow)) {') >= 0
+    && CODE.indexOf('function tryRestorePoolCache(force) {') < 0
+    && CODE.indexOf('var restored = tryRestorePoolCache();') >= 0);
+
+// ---------- v174 仅成交金额列空（残缺行判定漏掉 turnover） ----------
+assert('v174 完整行判定纳入成交金额 19/turnover（覆盖仅缺该列的残缺行）',
+    CODE.indexOf("var hasTurnover = row['19'] !== undefined || row.turnover !== undefined;") >= 0
+    && CODE.indexOf('&& hasOpen && hasTurnover;') >= 0);
+
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);
