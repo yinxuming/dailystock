@@ -10,6 +10,10 @@
     let sectorListData = null;  // 板块列表数据缓存
     let selectedSectors = null; // 当前选中的板块（null=使用默认topN过滤）
     let lastRefreshTime = 0;    // 上次刷新数据的时间戳（毫秒）
+    // 2026-12-14：内存中的完整数据（未过滤），供配置面板返回时按新选择即时重渲染，
+    // 不再重新请求（localStorage 常被其他页面写满，配额失败时这是唯一可靠副本）
+    let lastLoadedData = null;
+    let lastLoadedKey = '';
     let intradayRefreshTimer = null;  // 分时图自动刷新定时器
     let isLoading = false;      // 数据加载中标志，防止自动刷新与手动刷新重叠
     let trendSelectedSectors = []; // 走势图选中的对比板块（最多5个）
@@ -256,7 +260,8 @@
                 loadData();
             }
         });
-        document.getElementById('btnRefresh').addEventListener('click', loadData);
+        // 2026-12-14：显式走手动刷新入口，避免 MouseEvent 被误当 preserveOldChart 参数
+        document.getElementById('btnRefresh').addEventListener('click', handleManualRefresh);
 
         // 获取完整分时数据按钮
         document.getElementById('btnIntradayFull').addEventListener('click', handleIntradayFull);
@@ -279,11 +284,13 @@
             renderSectorCheckboxes();
             switchSubTab('watch');
         });
-        // 关注板块管理"返回板块资金"：应用选择并刷新数据
+        // 关注板块管理"返回板块资金"（2026-12-14 修复）：
+        // 无变更直接复用现有图表；有变更也只用内存完整数据重过滤，不再重新请求数据
         document.getElementById('btnCloseConfig').addEventListener('click', function() {
-            applySectorSelection();
-            loadData();
+            const changed = applySectorSelection();
             switchSubTab('fund');
+            if (changed || !currentChart) rerenderFromCachedData();
+            else console.log('板块选择未变化：复用当前分时图与已加载数据，跳过重新请求');
         });
         document.getElementById('btnSelectAll').addEventListener('click', function() {
             setAllCheckboxes(true);
@@ -312,11 +319,20 @@
                 const today = new Date().toISOString().slice(0, 10);
                 const indicator = document.getElementById('indicator').value;
                 if (selectedDate === today && indicator === '今日' && elapsed > CONFIG.refreshThreshold) {
-                    console.log(`页面可见，距离上次刷新${Math.round(elapsed/1000)}秒，超过阈值${CONFIG.refreshThreshold/1000}秒，自动刷新（保留旧图表）`);
-                    loadData(true);
+                    // 2026-12-14：收盘后回到页面数据不会变化，不再自动全量拉取（交易时段内才刷）
+                    isIntradayTradeTimeAsync().then((ok) => {
+                        if (!ok) {
+                            console.log('非A股交易时段，跳过页面可见自动刷新与定时器');
+                            return;
+                        }
+                        console.log(`页面可见，距离上次刷新${Math.round(elapsed/1000)}秒，超过阈值${CONFIG.refreshThreshold/1000}秒，自动刷新（保留旧图表）`);
+                        loadData(true);
+                        startIntradayAutoRefresh();
+                    });
+                } else {
+                    // 无需补刷时按常规规则恢复定时器；非交易时段由定时器内部闸门跳过
+                    startIntradayAutoRefresh();
                 }
-                // 恢复分时图自动刷新
-                startIntradayAutoRefresh();
             } else {
                 // 页面隐藏时停止自动刷新，节省资源
                 stopIntradayAutoRefresh();
@@ -554,9 +570,13 @@
 
     /**
      * 应用板块选择（关闭配置面板时调用）
+     * @returns {boolean} 选择是否真的变化；无变化时调用方直接复用现有图表，避免重新请求
      */
     function applySectorSelection() {
-        saveSectorSelection();
+        const norm = function (arr) { return arr ? arr.slice().sort().join(',') : ''; };
+        const before = norm(selectedSectors);
+        saveSectorSelection();   // 内部会更新 selectedSectors
+        return before !== norm(selectedSectors);
     }
 
     /**
@@ -861,28 +881,57 @@
     }
 
     /**
+     * 淘汰旧日期的分时缓存（配额兜底，2026-12-14 修复）
+     * 背景：缓存条目体积大（500+板块×240采样点），多日累积把 localStorage 写满后
+     * setItem 永远抛 QuotaExceededError → 当天缓存也写不进 → 每次刷新都全量打 API
+     * （日志证据： exceeded the quota → 之后缓存已过期(416秒) → API 全 502 → 图表被清空）
+     * @param {string} keepKey - 需要保留的缓存 key（本次要写入的）
+     */
+    function evictOldIntradayCaches(keepKey) {
+        const today = new Date().toISOString().slice(0, 10);
+        const removed = [];
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (!k || k.indexOf('intraday_cache_') !== 0) continue;
+            if (k === keepKey || k.indexOf('_' + today) >= 0) continue;  // 保留本次写入项与今日缓存
+            localStorage.removeItem(k);
+            removed.push(k);
+        }
+        console.log('配额不足，清理旧分时缓存:', removed.length ? removed.join(', ') : '无可清理项');
+    }
+
+    /**
      * 保存分时数据到localStorage缓存
      * @param {string} sectorType - 板块类型
      * @param {string} date - 日期
      * @param {Object} data - 分时数据
      */
     function saveIntradayCache(sectorType, date, data) {
+        const cacheKey = getIntradayCacheKey(sectorType, date);
+        const cacheEntry = {
+            data: data,
+            timestamp: Date.now(),
+            ttl: CONFIG.intradayCacheTTL * 1000
+        };
         try {
-            const cacheKey = getIntradayCacheKey(sectorType, date);
-            const cacheEntry = {
-                data: data,
-                timestamp: Date.now(),
-                ttl: CONFIG.intradayCacheTTL * 1000
-            };
             localStorage.setItem(cacheKey, JSON.stringify(cacheEntry));
             console.log(`分时数据已缓存: ${sectorType} ${date}`);
         } catch (e) {
-            console.warn('缓存分时数据失败:', e.message);
+            // 配额满：淘汰旧日期缓存后重试一次（2026-12-14 修复，见 evictOldIntradayCaches 注释）
+            try {
+                evictOldIntradayCaches(cacheKey);
+                localStorage.setItem(cacheKey, JSON.stringify(cacheEntry));
+                console.log(`分时数据已缓存(清理旧缓存后): ${sectorType} ${date}`);
+            } catch (e2) {
+                console.warn('缓存分时数据失败(清理后仍失败):', e2.message);
+            }
         }
     }
 
     /**
      * 从localStorage读取分时数据缓存（未过期才返回）
+     * 注意：过期条目不再删除——保留给 loadStaleIntradayCache 做兜底
+     * （2026-12-14 修复：API 全挂时恢复上次数据，避免已有图表被清成"暂无分时数据"）
      * @param {string} sectorType - 板块类型
      * @param {string} date - 日期
      * @returns {Object|null} 缓存的数据，无缓存或已过期返回null
@@ -896,13 +945,33 @@
             const elapsed = Date.now() - entry.timestamp;
             if (elapsed > entry.ttl) {
                 console.log(`缓存已过期(${Math.round(elapsed/1000)}秒): ${sectorType} ${date}`);
-                localStorage.removeItem(cacheKey);
                 return null;
             }
             console.log(`命中缓存(${Math.round(elapsed/1000)}秒前): ${sectorType} ${date}`);
             return entry.data;
         } catch (e) {
             console.warn('读取分时缓存失败:', e.message);
+            return null;
+        }
+    }
+
+    /**
+     * 读取过期缓存兜底（忽略 TTL；2026-12-14 新增）
+     * 场景：代理波动（502）期间刷新数据 → dataPath 404 + API 全挂 → 若本地有过期缓存
+     * 则恢复上次数据，而不是把已有图表清成"暂无分时数据"（用户反馈核心问题）
+     * @param {string} sectorType - 板块类型
+     * @param {string} date - 日期
+     * @returns {Object|null} 缓存数据（无论是否过期），无缓存返回null
+     */
+    function loadStaleIntradayCache(sectorType, date) {
+        try {
+            const raw = localStorage.getItem(getIntradayCacheKey(sectorType, date));
+            if (!raw) return null;
+            const entry = JSON.parse(raw);
+            const age = Math.round((Date.now() - entry.timestamp) / 1000);
+            console.warn(`使用过期缓存兜底: ${sectorType} ${date}（${age}秒前数据）`);
+            return entry.data;
+        } catch (e) {
             return null;
         }
     }
@@ -923,6 +992,36 @@
     // ========== 分时图自动刷新管理 ==========
 
     /**
+     * A股分时交易时段判断（纯时间窗口；2026-12-14 新增）
+     * 覆盖 9:15-11:35 与 12:55-15:05（含开收盘缓冲）；午休与盘外不在窗口内
+     * @param {Date} d - 待判断时间（默认当前时间）
+     * @returns {boolean} 是否在分时交易时段内
+     */
+    function isIntradayTimeWindow(d) {
+        const t = d || new Date();
+        if (t.getDay() === 0 || t.getDay() === 6) return false;   // 周末快筛
+        const hm = t.getHours() * 60 + t.getMinutes();
+        return (hm >= 9 * 60 + 15 && hm <= 11 * 60 + 35)
+            || (hm >= 12 * 60 + 55 && hm <= 15 * 60 + 5);
+    }
+
+    /**
+     * 异步判断当前是否可自动拉取分时数据（交易日 + 交易时段；2026-12-14 新增）
+     * 根因修复：收盘/节假日后分时数据不再变化，原定时器无交易时段判断继续
+     * 每30秒全量拉东财接口（板块列表6页+每板块kline），纯浪费且是代理502风暴诱因
+     * @returns {Promise<boolean>} 交易日且在交易时段返回 true
+     */
+    async function isIntradayTradeTimeAsync() {
+        if (!isIntradayTimeWindow(new Date())) return false;
+        try {
+            await TradingCalendar.ensureHolidaysLoaded();   // 节假日校验（幂等，已加载时直返）
+            return TradingCalendar.isTradingDay(new Date());
+        } catch (e) {
+            return true;   // 日历异常时保守放行：宁可多刷不可不刷
+        }
+    }
+
+    /**
      * 启动分时图自动刷新定时器
      * 仅在分时图模式 + 当日 + 页面可见时启动
      */
@@ -941,9 +1040,14 @@
             return;
         }
         console.log(`启动分时图自动刷新，间隔${intervalSeconds}秒`);
-        intradayRefreshTimer = setInterval(() => {
+        intradayRefreshTimer = setInterval(async () => {
             // 页面不可见时跳过刷新（visibilitychange会单独处理）
             if (document.visibilityState !== 'visible') return;
+            // 非交易时段/非交易日跳过（2026-12-14：收盘后数据不再变化，轮询纯浪费）
+            if (!(await isIntradayTradeTimeAsync())) {
+                console.log('非A股交易时段，跳过分时图自动刷新');
+                return;
+            }
             console.log('分时图自动刷新触发');
             loadData(true);
         }, intervalSeconds * 1000);
@@ -966,6 +1070,36 @@
     function toggleSettingsPanel() {
         const panel = document.getElementById('settingsPanel');
         panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+    }
+
+    /** 当前视图的数据身份（图表类型+指标+日期+板块类型），用于判断内存数据是否可复用 */
+    function getCurrentDataKey() {
+        const val = function (id) { const el = document.getElementById(id); return el ? el.value : ''; };
+        return [val('chartType'), val('indicator'), val('intradayDate'), getTypeKey()].join('|');
+    }
+
+    /** 配置面板返回时按新选择重渲染：只过滤内存中的完整数据，不发任何网络请求 */
+    function rerenderFromCachedData() {
+        if (!lastLoadedData || lastLoadedKey !== getCurrentDataKey()) {
+            console.log('内存无匹配视图数据，按常规链路加载');
+            return loadData();
+        }
+        const chartType = document.getElementById('chartType').value;
+        if (chartType === 'trend' || document.getElementById('indicator').value === '自定义') {
+            return loadData();   // 走势图/自定义区间数据源不同，不能复用分时/实时缓存
+        }
+        const chartDom = document.getElementById('mainChart');
+        const filtered = filterDataBySectors(lastLoadedData);
+        if (currentChart) { currentChart.dispose(); currentChart = null; }
+        if (chartType === 'intraday') {
+            adjustChartHeight(chartDom, filtered, 'intraday');
+            currentChart = ChartRender.renderIntradayChart(chartDom, filtered, getIntradayTrendOptions());
+        } else {
+            renderChart(chartDom, filtered, chartType);
+            updateSummary(filtered);
+        }
+        console.log('板块选择变更：用已加载完整数据即时重渲染，未发起新请求');
+        return Promise.resolve();
     }
 
     /**
@@ -1029,6 +1163,23 @@
         } finally {
             isLoading = false;
         }
+    }
+
+    /**
+     * 手动「刷新数据」入口（2026-12-14 修复：此前直接把 MouseEvent 当 preserveOldChart 传入，
+     * 且缓存/熔断未失效，点击后仍拿旧缓存或立刻熔断，表现为"刷新没用"）
+     * 主动刷新才清新鲜缓存与 404 负缓存、重置 API 熔断重试一次；失败时仍保留旧图。
+     */
+    async function handleManualRefresh() {
+        const date = document.getElementById('intradayDate').value || getTodayStr();
+        // 只清新鲜缓存：过期缓存保留供失败时兜底（见 loadStaleIntradayCache）
+        ['industry', 'concept'].forEach(function (type) {
+            try { localStorage.removeItem(getIntradayCacheKey(type, date)); } catch (e) { /* 无存储权限时忽略 */ }
+        });
+        Object.keys(intradayMissingDates).forEach(function (k) { delete intradayMissingDates[k]; });
+        if (window.EastMoneyAPI && EastMoneyAPI._breakerUntil) EastMoneyAPI._breakerUntil = 0;
+        console.log('手动刷新：已失效当日缓存与API熔断，强制重试一次');
+        return loadData(true);
     }
 
     /**
@@ -1649,6 +1800,18 @@
             ]);
             const data = mergeIndustryConceptData(industryData, conceptData);
             if (!data) {
+                // 2026-12-14 修复：已有图表时保留旧图，不清成"暂无分时数据"——
+                // 自动刷新（preserveOldChart=true）时 currentChart 未销毁，可继续展示；
+                // 手动刷新时图表已先销毁（loadData 原行为），且过期缓存兜底通常已救回，
+                // 走到这里的都是"从未有过数据"的首载场景
+                if (currentChart) {
+                    console.warn('行业+概念分时数据均不可用，保留上次图表');
+                    const timeEl = document.getElementById('updateTime');
+                    if (timeEl) {
+                        timeEl.textContent = '数据刷新失败，保留上次数据（' + new Date().toLocaleTimeString() + '）';
+                    }
+                    return;
+                }
                 const selectedDate = document.getElementById('intradayDate').value || new Date().toISOString().slice(0, 10);
                 const today = new Date().toISOString().slice(0, 10);
                 const hint = selectedDate === today
@@ -1660,6 +1823,9 @@
                     '<p style="font-size:12px;margin-top:10px;">历史分时数据由每日收盘后自动采集</p></div>';
                 return;
             }
+            // 2026-12-14：保留完整数据，供配置面板返回时按新选择免请求重渲染
+            lastLoadedData = data;
+            lastLoadedKey = getCurrentDataKey();
             const filteredData = filterDataBySectors(data);
             adjustChartHeight(chartDom, filteredData, 'intraday');
             currentChart = ChartRender.renderIntradayChart(chartDom, filteredData, getIntradayTrendOptions());
@@ -1674,8 +1840,116 @@
     }
 
     /**
+     * 日期字符串加减天数（本地时区安全，2026-12-14 新增）
+     * 用正午 12:00 构造避免 toISOString/时区换算在东八区发生日期偏移
+     * @param {string} dateStr - YYYY-MM-DD
+     * @param {number} days - 天数增量（负数往前）
+     * @returns {string} 结果日期 YYYY-MM-DD
+     */
+    function stepDateStr(dateStr, days) {
+        const d = new Date(dateStr + 'T12:00:00');
+        d.setDate(d.getDate() + days);
+        const p = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+
+    // 分时数据回退日期缓存：sectorType -> 最近可用数据文件的日期（2026-12-14）
+    // 今日数据全链路失败时回退用；缓存避免每次刷新重复 404 扫描
+    const intradayFallbackDates = {};
+
+    // dataPath 分时文件 404 短时负缓存（2026-12-14）：30s 自动刷新期间同一天 JSON
+    // 已确认不存在就不必每次再请求，直接进入缓存/API/兜底链路
+    const intradayMissingDates = Object.create(null);
+    const INTRADAY_MISS_TTL = 5 * 60 * 1000;
+
+    /** 今日分时 JSON 是否处于 404 负缓存期（减少无意义网络请求） */
+    function isIntradayFileMissing(sectorType, date) {
+        const at = intradayMissingDates[sectorType + '_' + date];
+        return !!at && Date.now() - at < INTRADAY_MISS_TTL;
+    }
+
+    /** 标记某日分时 JSON 不存在（TTL 到期后自动再试，避免永久屏蔽新采集的数据） */
+    function markIntradayFileMissing(sectorType, date) {
+        intradayMissingDates[sectorType + '_' + date] = Date.now();
+    }
+
+    // 回退日期索引（sector_summary.json 中的历史日期集合，一次加载全程复用）
+    let intradayDateIndex = null;
+    let intradayDateIndexPromise = null;
+
+    /** 读取可用分时日期索引；只请求一次 sector_summary.json，失败返回空数组由近 N 天扫描兜底 */
+    async function getIntradayDateIndex() {
+        if (intradayDateIndex) return intradayDateIndex;
+        if (!intradayDateIndexPromise) {
+            intradayDateIndexPromise = fetchJSON(CONFIG.dataPath + 'sector_summary.json')
+                .then(function (summary) {
+                    const set = Object.create(null);
+                    ['行业板块', '概念板块'].forEach(function (groupName) {
+                        const group = (summary && summary[groupName]) || {};
+                        Object.keys(group).forEach(function (sectorName) {
+                            Object.keys(group[sectorName] || {}).forEach(function (d) { set[d] = 1; });
+                        });
+                    });
+                    intradayDateIndex = Object.keys(set).sort();
+                    return intradayDateIndex;
+                })
+                .catch(function () {
+                    intradayDateIndexPromise = null;   // 允许下次刷新重试，不把一次失败固化
+                    return [];
+                });
+        }
+        return intradayDateIndexPromise;
+    }
+
+    // 兜底扫描失败冷却：无数据时 5 分钟内不再逐日探测（避免每 30s 打 10 个 404）
+    const intradayFallbackScanAt = Object.create(null);
+    const FALLBACK_SCAN_COOLDOWN = 5 * 60 * 1000;
+
+    /**
+     * 今日分时数据全链路失败后的兜底：回退到最近有 intraday 数据文件的交易日
+     * （2026-12-14 修复，解决"表格有数据分时图空白"）
+     * 优先用 sector_summary.json 的日期索引定位（可命中数月前的历史文件），最多试 3 个候选；
+     * 索引不可用时才退回近 3 天扫描。已缓存的回退日期优先直接命中，失败后进入冷却期。
+     * @param {string} sectorType - 板块类型
+     * @param {string} selectedDate - 用户选择的日期（今天）
+     * @returns {Promise<Object|null>} 最近有数据的分时数据，均无返回 null
+     */
+    async function fetchRecentIntradayFile(sectorType, selectedDate) {
+        const cached = intradayFallbackDates[sectorType];
+        const now = Date.now();
+        if (!cached && now - (intradayFallbackScanAt[sectorType] || 0) < FALLBACK_SCAN_COOLDOWN) {
+            return null;   // 上次扫描全失败，冷却期内不再发请求
+        }
+        intradayFallbackScanAt[sectorType] = now;
+
+        const tries = [];
+        if (cached && cached !== selectedDate) tries.push(cached);
+        const indexDates = await getIntradayDateIndex();
+        for (let i = indexDates.length - 1; i >= 0 && tries.length < 3; i--) {
+            const ds = indexDates[i];
+            if (ds < selectedDate && tries.indexOf(ds) < 0) tries.push(ds);
+        }
+        // 索引暂不可用（如 summary 404）时才退回近 3 个自然日，绝不逐日打 10 个 404
+        if (!indexDates.length) {
+            for (let d = 1; tries.length < 3; d++) {
+                const ds = stepDateStr(selectedDate, -d);
+                if (ds !== cached && tries.indexOf(ds) < 0) tries.push(ds);
+            }
+        }
+        for (const ds of tries) {
+            try {
+                const data = await fetchJSON(CONFIG.dataPath + `intraday_${sectorType}_${ds}.json`);
+                intradayFallbackDates[sectorType] = ds;
+                console.warn(`分时数据兜底(${sectorType}): ${selectedDate} 无数据，回退显示 ${ds} 数据`);
+                return data;
+            } catch (e) { /* 该日期无文件，继续下一个候选 */ }
+        }
+        return null;
+    }
+
+    /**
      * 加载单个板块类型的分时数据
-     * 数据优先级：前端缓存(localStorage) → dataPath JSON → 东方财富API
+     * 数据优先级：前端缓存(localStorage) → dataPath JSON → 东方财富API → 最近有数据的交易日（兜底）
      * dataPath 由 config.js 根据访问域名动态决定：
      *   - 本地服务（localhost/局域网IP）：指向 GitHub Pages 在线缓存（本地 web/data/ 可能不全或旧）
      *   - GitHub Pages 部署：指向相对路径 ./data/（即自身仓库 data/ 目录）
@@ -1700,21 +1974,29 @@
         // 缓存未命中：尝试 dataPath JSON（今日或历史日期）
         // dataPath 在本地服务时指向 GitHub Pages 在线缓存，避免依赖本地可能不全的数据
         if (!data) {
-            try {
-                const filename = `intraday_${sectorType}_${selectedDate}.json`;
-                data = await fetchJSON(CONFIG.dataPath + filename);
-                console.log(`分时图数据来源(${sectorType}): dataPath JSON (${selectedDate}) ${CONFIG.dataPath}`);
-            } catch (err) {
-                if (!todayFlag) {
-                    // 历史日期 dataPath JSON 必存在，失败直接返回
-                    console.warn(`dataPath 分时数据加载失败(${sectorType}, ${selectedDate}):`, err.message);
-                    return null;
+            if (isIntradayFileMissing(sectorType, selectedDate)) {
+                // 2026-12-14：同一天 JSON 已确认 404，5 分钟内不再重复请求
+                if (todayFlag) console.log(`今日分时 JSON 处于404负缓存期(${sectorType})，跳过请求`);
+            } else {
+                try {
+                    const filename = `intraday_${sectorType}_${selectedDate}.json`;
+                    data = await fetchJSON(CONFIG.dataPath + filename);
+                    console.log(`分时图数据来源(${sectorType}): dataPath JSON (${selectedDate}) ${CONFIG.dataPath}`);
+                } catch (err) {
+                    markIntradayFileMissing(sectorType, selectedDate);
+                    if (!todayFlag) {
+                        // 历史日期 dataPath JSON 必存在，失败直接返回
+                        console.warn(`dataPath 分时数据加载失败(${sectorType}, ${selectedDate}):`, err.message);
+                        return null;
+                    }
+                    console.log(`dataPath 无今日分时数据(${sectorType})，回退到东方财富API`);
                 }
-                console.log(`dataPath 无今日分时数据(${sectorType})，回退到东方财富API`);
             }
         }
 
         // 今日数据API获取（仅当本地JSON不可用时）
+        // 2026-12-14 修复：API 失败不再直接返回 null，先尝试过期缓存兜底——
+        // 代理波动（502）期间刷新会把已有好数据清成"暂无分时数据"（用户反馈核心问题）
         if (!data && todayFlag) {
             try {
                 const topN = getTopNValue() === -1 ? 500 : (getTopNValue() || 30);
@@ -1727,20 +2009,37 @@
                 }
             } catch (err) {
                 console.warn(`东方财富API获取${sectorType}分时数据失败:`, err);
-                return null;
             }
+            if (!data) {
+                data = loadStaleIntradayCache(sectorType, selectedDate);
+            }
+            // 2026-12-14 兜底：API 失败且无缓存时，回退到最近有数据文件的交易日，
+            // 分时图不再整图空白（表格因 realtime fallback 一直"有数据"，视觉矛盾即此）
+            if (!data) {
+                data = await fetchRecentIntradayFile(sectorType, selectedDate);
+            }
+            if (!data) return null;
         }
 
         // 单类型模式：直接渲染
+        // data 为空时抛错交由 loadData 统一处理（自动刷新保留旧图/首载显示无数据提示），
+        // 避免对 null 取 sectors 抛 TypeError（2026-12-14）
         if (getTypeKey() !== 'all') {
+            if (!data) throw new Error('分时数据不可用（数据源均失败且无缓存兜底）');
+            // 2026-12-14：完整数据留在内存，配置面板返回时免请求重渲染
+            lastLoadedData = data;
+            lastLoadedKey = getCurrentDataKey();
             const filteredData = filterDataBySectors(data);
             adjustChartHeight(chartDom, filteredData, 'intraday');
             currentChart = ChartRender.renderIntradayChart(chartDom, filteredData, getIntradayTrendOptions());
             const timeStr = data.update_time || '';
             const pointCount = data.times ? data.times.length : 0;
             const sourceTag = data.source === 'eastmoney' ? ' [东方财富API]' : ' [本地数据]';
+            // 回退数据醒目标注（2026-12-14）：data.date 与所选日期不同说明是最近交易日兜底数据
+            const staleTag = (data.date && data.date !== selectedDate)
+                ? ` ⚠非今日数据(${selectedDate}未采集，显示${data.date})` : '';
             document.getElementById('updateTime').textContent =
-                `分时图 | ${data.date || ''} | ${pointCount}个采样点 | ${timeStr}${sourceTag}`;
+                `分时图 | ${data.date || ''} | ${pointCount}个采样点 | ${timeStr}${sourceTag}${staleTag}`;
             updateIntradaySummary(data);
         }
         return data;
@@ -1767,6 +2066,8 @@
             console.log(`[debug] 全部模式: industry=${industryData ? '有数据' : 'null'}, concept=${conceptData ? '有数据' : 'null'}`);
             const data = mergeIndustryConceptData(industryData, conceptData);
             if (!data) throw new Error('行业和概念数据均不可用');
+            lastLoadedData = data;
+            lastLoadedKey = getCurrentDataKey();
             const filteredData = filterDataBySectors(data);
             console.log(`[debug] 全部模式 filteredData sectors[0] turnover_yi=${filteredData?.sectors?.[0]?.turnover_yi}`);
             renderChart(chartDom, filteredData, chartType);
@@ -1775,6 +2076,8 @@
         }
         const data = await loadRealtimeDataSingle(sectorType, indicator, isToday);
         if (!data) throw new Error('数据加载失败');
+        lastLoadedData = data;
+        lastLoadedKey = getCurrentDataKey();
         const filteredData = filterDataBySectors(data);
         console.log(`[debug] loadRealtimeData 返回 filteredData sectors[0] turnover_yi=${filteredData?.sectors?.[0]?.turnover_yi}, chartType=${chartType}`);
         renderChart(chartDom, filteredData, chartType);

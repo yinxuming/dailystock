@@ -26,6 +26,13 @@ const EastMoneyAPI = {
     // JSONP回调计数器
     _jsonpCounter: 0,
 
+    // API失败熔断时间戳（2026-12-14 新增）：全部代理+直连失败后 5 分钟内直接抛错，
+    // 不再发起任何网络请求——分时图每次刷新要发几十个请求（板块列表6页+每板块kline），
+    // 代理波动（502）期间每次刷新都打满代理既浪费又加剧代理过载（502 风暴根因之一）；
+    // 熔断到期后下一个请求自动重试（半开），成功即解除熔断
+    _breakerUntil: 0,
+    _BREAKER_MS: 5 * 60 * 1000,
+
     /**
      * 构建代理URL（如果配置了代理）
      * 代理格式: 代理地址/proxy?target=encodeURIComponent(原始URL)
@@ -67,6 +74,10 @@ const EastMoneyAPI = {
      * @returns {Promise<object>} 响应数据
      */
     async _fetchJson(url, timeout = 15000) {
+        // 熔断期内直接失败，不发任何请求（见 _breakerUntil 注释）
+        if (Date.now() < this._breakerUntil) {
+            throw new Error('API熔断中（近期全部失败，' + new Date(this._breakerUntil).toLocaleTimeString() + ' 后重试）');
+        }
         const proxies = [CONFIG.apiProxy, CONFIG.apiProxyBackup].filter(Boolean);
         let lastErr = null;
 
@@ -89,6 +100,7 @@ const EastMoneyAPI = {
                 if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
                 const data = await resp.json();
                 console.log(`代理请求成功: ${proxy}`);
+                this._breakerUntil = 0;   // 成功即解除熔断
                 return data;
             } catch (err) {
                 console.warn(`代理请求失败 ${proxy}: ${err.message}`);
@@ -99,8 +111,13 @@ const EastMoneyAPI = {
         // 所有代理都失败，尝试直连
         console.warn('所有代理均失败，尝试直连东方财富API');
         try {
-            return await this._jsonpDirect(url, timeout);
+            const data = await this._jsonpDirect(url, timeout);
+            this._breakerUntil = 0;   // 成功即解除熔断
+            return data;
         } catch (err) {
+            // 全链路失败：进入熔断（见 _breakerUntil 注释）
+            this._breakerUntil = Date.now() + this._BREAKER_MS;
+            console.warn(`东财API全链路失败，熔断${this._BREAKER_MS / 1000}秒: ${err.message}`);
             throw lastErr || err;
         }
     },
