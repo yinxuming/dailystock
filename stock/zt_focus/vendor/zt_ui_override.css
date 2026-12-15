@@ -1941,3 +1941,159 @@ body:has(.limtupStrength-wrapper) .zt-cls-panel {
 .entance-box {
     padding-bottom: 20px !important;
 }
+
+/* ===== TODO90 自建连板天梯页面：复选框 + 板数行 + 未晋级标记 ===== */
+.zt-ladder-panel {
+    display: block !important;
+    width: 100%;
+    margin-bottom: .2rem;
+    overflow: hidden;
+}
+.zt-ladder-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .18rem;
+    padding: .16rem .2rem;
+    border-bottom: 1px solid var(--zt-line-strong);
+    background: rgba(15, 23, 42, .35);
+}
+.zt-ladder-check {
+    display: inline-flex;
+    align-items: center;
+    gap: .06rem;
+    font-size: .24rem;
+    color: #e2e8f0;
+    cursor: pointer;
+    user-select: none;
+}
+.zt-ladder-check input {
+    accent-color: #ef4444;
+    width: .26rem;
+    height: .26rem;
+    margin: 0;
+}
+.zt-ladder-meta {
+    margin-left: auto;
+    font-size: .22rem;
+    color: #94a3b8;
+}
+.zt-ladder-body {
+    padding: .1rem .2rem .2rem;
+}
+.zt-ladder-row {
+    display: flex;
+    align-items: stretch;
+    margin-top: .08rem;
+    border: 1px solid var(--zt-line-cell);
+    border-radius: .08rem;
+    overflow: hidden;
+}
+/* Excel 式隔行底色：按行序（即板数）交替，同一板数整行同色；
+   缺少 5板 时 4板/6板 也因行序相邻而不同色，不再按板数奇偶配色 */
+.zt-ladder-row:nth-child(odd) {
+    background: rgba(15, 23, 42, .62);
+}
+.zt-ladder-row:nth-child(even) {
+    background: rgba(30, 41, 59, .78);
+}
+.zt-ladder-count {
+    flex: 0 0 1.8rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    border-right: 1px solid var(--zt-line-cell);
+    color: #f8fafc;
+}
+.zt-ladder-count b {
+    font-size: .3rem;
+}
+.zt-ladder-rate {
+    margin-top: .04rem;
+    font-size: .19rem;
+    color: #fbbf24;
+    white-space: nowrap;
+}
+.zt-ladder-rate i {
+    margin-left: .04rem;
+    color: #94a3b8;
+    font-style: normal;
+}
+/* PC 保留原站最多 3 列的表格样式；单元格等宽、细边框、内容可换行 */
+.zt-ladder-stocks {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    padding: .08rem 0;
+}
+/* 单元格左对齐：股票名与涨停原因从单元格左缘开始，与其他列表列对齐 */
+.zt-ladder-stock {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: .03rem;
+    min-width: 0;
+    min-height: .42rem;
+    padding: .05rem .08rem;
+    border-right: 1px solid var(--zt-line-cell);
+    border-radius: 0;
+    background: transparent;
+    color: #93c5fd;
+    font-size: .23rem;
+    line-height: 1.35;
+    text-align: left;
+    white-space: normal;
+    word-break: break-word;
+}
+.zt-ladder-stock:nth-child(3n) {
+    border-right: 0;
+}
+/* 未晋级股票只改文字色/透明度并追加标签，不另设背景，保证同一板数整行背景一致 */
+.zt-ladder-stock.is-failed {
+    color: #cbd5e1;
+    opacity: .95;
+}
+.zt-ladder-reason-text {
+    color: #94a3b8;
+    font-style: normal;
+}
+.zt-ladder-failed-tag {
+    margin-left: .04rem;
+    padding: 0 .05rem;
+    border-radius: .04rem;
+    background: rgba(239, 68, 68, .28);
+    color: #fecaca;
+    font-size: .18rem;
+    font-style: normal;
+}
+.zt-ladder-empty {
+    padding: .3rem .1rem;
+    text-align: center;
+    font-size: .24rem;
+    color: #94a3b8;
+}
+@media (max-width: 768px) {
+    .zt-ladder-count { flex-basis: 1.35rem; }
+    .zt-ladder-count b { font-size: .26rem; }
+    .zt-ladder-rate { font-size: .17rem; }
+    .zt-ladder-stocks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .zt-ladder-stock { font-size: .22rem; }
+    .zt-ladder-stock:nth-child(3n) { border-right: 1px solid var(--zt-line-cell); }
+    .zt-ladder-stock:nth-child(2n) { border-right: 0; }
+    .zt-ladder-meta { margin-left: 0; width: 100%; }
+}
+
+/* TODO90 顶层 /linkBoardLadder 路由：隐藏 vendor 原站天梯，自建面板接管内容区 */
+body.zt-ladder-route-active .board-ladder {
+    display: none !important;
+}
+body.zt-ladder-route-active .zt-ladder-route-panel {
+    display: block !important;
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    margin: 0;
+    padding-bottom: .3rem;
+}

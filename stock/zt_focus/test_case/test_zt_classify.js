@@ -238,18 +238,18 @@ assert('涨停池内层滚动触底转发给原站分页',
     CODE.indexOf('function bindOriginalTableScroll()') >= 0
     && CODE.indexOf('bindOriginalTableScroll();') >= 0
     && CODE.indexOf('document.dispatchEvent(evt)') >= 0);
-// TODO85/v139：自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池（追踪插在分类后）
-assert('自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池',
-    CODE.indexOf("var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池'];") >= 0
+// TODO85/v139/TODO90：自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池→自建连板天梯
+assert('自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池→连板天梯',
+    CODE.indexOf("var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池', '连板天梯'];") >= 0
     && CODE.indexOf("var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];") >= 0
     && CODE.indexOf('var vIdx = idx > 2 ? idx - 1 : idx;') >= 0);
 assert('点击涨停分类走新下标 1', CODE.indexOf('if (idx === 1) { activate(); return; }') >= 0);
 // TODO81：路由切换不再清 state.active（手机端重渲染会把激活中的分类退回涨停池）；
 // v139：默认进入涨停池守卫需同时尊重追踪激活态
-assert('进入涨停强度默认选中涨停池',
+assert('进入涨停强度默认选中涨停池（追踪/天梯激活时不抢回）',
     /markTab\(0\);\s*switchOriginalTab\(0\);\s*\}, 120\);/.test(CODE)
     && CODE.indexOf('bar.__ztRestored = false;') >= 0
-    && CODE.indexOf('(window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive())) return;') >= 0);
+    && CODE.indexOf('(window.__ZT_LADDER__ && window.__ZT_LADDER__.isActive())) return;') >= 0);
 
 // ---------- v139 涨停追踪四项反馈回归 ----------
 assert('点击追踪走 idx=2 分支且与分类互斥（先 deactivate 再 toggle）',
@@ -600,7 +600,7 @@ assert('v170 三处同步函数统一走 activePoolFromTab（无残留 TAB_VALUE
 
 // ---------- v171 涨停分类/追踪面板 DOM 串台修复 ----------
 assert('v171 分类面板选择器排除追踪面板（两模块不再共用同一 DOM）',
-    CODE.indexOf("var panel = box.querySelector('.zt-cls-panel:not(.zt-track-panel)');") >= 0
+    CODE.indexOf("var panel = box.querySelector('.zt-cls-panel:not(.zt-track-panel):not(.zt-ladder-panel)');") >= 0
     && CODE.indexOf("panel.className = 'zt-cls-panel zt-track-panel';") >= 0);
 assert('v171 追踪渲染加激活态守卫（异步回调不覆写已切回的分类页）',
     CODE.indexOf("if (!active || !panel || panel.style.display === 'none') return;") >= 0
@@ -622,6 +622,121 @@ assert('v173 缓存恢复只写完整涨停池行（残缺行不覆盖实时数�
 assert('v174 完整行判定纳入成交金额 19/turnover（覆盖仅缺该列的残缺行）',
     CODE.indexOf("var hasTurnover = row['19'] !== undefined || row.turnover !== undefined;") >= 0
     && CODE.indexOf('&& hasOpen && hasTurnover;') >= 0);
+
+// ---------- TODO90 自建连板天梯页面 ----------
+assert('TODO90 自建连板天梯 tab/面板/接口/复选开关均已接入',
+    CODE.indexOf("'跌停池', '连板天梯'];") >= 0
+    && CODE.indexOf('var ZtLadder = (function () {') >= 0
+    && CODE.indexOf("panel.className = 'zt-cls-panel zt-ladder-panel'") >= 0
+    && CODE.indexOf('continuous_limit_up') >= 0
+    && CODE.indexOf("var FAILED_KEY = 'zt_ladder_failed_v1';") >= 0
+    && CODE.indexOf('data-zt-ladder-reason') >= 0
+    && CODE.indexOf('data-zt-ladder-failed') >= 0
+    && CODE.indexOf('ZtLadder.sync();') >= 0
+    && CSS.indexOf('.zt-ladder-panel {') >= 0
+    && CSS.indexOf('.zt-ladder-failed-tag {') >= 0);
+assert('TODO90 顶层 /linkBoardLadder 路由接管 vendor 连板天梯页',
+    CODE.indexOf("if (r2 === '/linkBoardLadder') window.__ZT_LADDER__.activateRoute();") >= 0
+    && CODE.indexOf('function activateRoute() {') >= 0
+    && CODE.indexOf('function deactivateRoute() {') >= 0
+    && CODE.indexOf("document.getElementById('app') || document.body") >= 0
+    && CODE.indexOf("document.body.classList.toggle('zt-ladder-route-active', show);") >= 0
+    && CODE.indexOf("if (currentRoute() === '/linkBoardLadder' && window.__ZT_LADDER__) window.__ZT_LADDER__.activateRoute();") >= 0
+    && CODE.indexOf('if (!state.active || state.routeMode) return;') >= 0
+    && CODE.indexOf('顶层 /linkBoardLadder 路由由 hashchange/启动钩子单独接管') >= 0
+    && CODE.indexOf("window.setInterval(function () {") >= 0
+    && CODE.indexOf("history.replaceState 改 hash 且不触发 hashchange") >= 0
+    && CSS.indexOf('body.zt-ladder-route-active .board-ladder {') >= 0
+    && CSS.indexOf('body.zt-ladder-route-active .zt-ladder-route-panel {') >= 0);
+assert('TODO90 天梯接口直连失败回退代理',
+    CODE.indexOf('function ladderProxyUrl(url) {') >= 0
+    && CODE.indexOf("'/proxy?target=' + encodeURIComponent(url)") >= 0
+    && CODE.indexOf('return fetchJsonOnce(ladderProxyUrl(url));') >= 0
+    && CODE.indexOf('直连失败时回退到现有代理') >= 0);
+assert('TODO90 连板天梯 PC 最多3列 + Excel式隔行底色 + 单元格左对齐 + 同板数同背景',
+    CSS.indexOf('.zt-ladder-row:nth-child(odd)') >= 0
+    && CSS.indexOf('.zt-ladder-row:nth-child(even)') >= 0
+    && CSS.indexOf('.zt-ladder-row[data-zt-h="2"]') < 0
+    && CSS.indexOf('.zt-ladder-row[data-zt-h="4"]') < 0
+    && CSS.indexOf('grid-template-columns: repeat(3, minmax(0, 1fr));') >= 0
+    && CSS.indexOf('grid-template-columns: repeat(2, minmax(0, 1fr));') >= 0
+    && CSS.indexOf('.zt-ladder-stock:nth-child(3n)') >= 0
+    && /\.zt-ladder-stock\s*\{[^}]*justify-content:\s*flex-start/.test(CSS)
+    && /\.zt-ladder-stock\s*\{[^}]*text-align:\s*left/.test(CSS)
+    && /\.zt-ladder-stock\.is-failed\s*\{[^}]*\}/.test(CSS)
+    && !/\.zt-ladder-stock\.is-failed\s*\{[^}]*background\s*:/.test(CSS));
+assert('TODO90 未晋级开关才请求 board_group_data：昨日不复用天梯接口',
+    CODE.indexOf('if (pDate) tasks.push(getJson(classifyUrl(pDate)));') >= 0
+    && CODE.indexOf('if (pDate) tasks.push(getJson(ladderUrl(pDate)));') < 0
+    && CODE.indexOf('cache.prev = pDate ? parseBoardGroupLadder(results[1]) : [];') >= 0
+    && CODE.indexOf('var pDate = failedOn() ? prevDate(date) : \'\';') >= 0);
+const LADDER = ctx.__ZT_LADDER_DEBUG__;
+assert('TODO90 暴露自建天梯纯函数调试入口',
+    !!LADDER && typeof LADDER.parseLadderResponse === 'function'
+    && typeof LADDER.parseBoardGroupLadder === 'function'
+    && typeof LADDER.boardHeightFromName === 'function'
+    && typeof LADDER.buildRows === 'function' && typeof LADDER.prevDate === 'function');
+const ladderParsed = LADDER.parseLadderResponse({
+    status_code: 0,
+    data: [{ height: '3', number: 1, code_list: [{ code: '1', name: '测试股', reason_type: '机器人' }] }]
+});
+assert('TODO90 天梯响应解析：代码补零 + 按高度倒序结构',
+    ladderParsed.length === 1 && ladderParsed[0].height === 3
+    && ladderParsed[0].stocks[0].code === '000001'
+    && ladderParsed[0].stocks[0].reasonType === '机器人');
+assert('TODO90 上一交易日按跳周末计算，今日接口 URL 指向 continuous_limit_up',
+    LADDER.prevDate('20261214') === '20261211'
+    && LADDER.ladderUrl('20261214').indexOf('/dataapi/limit_up/continuous_limit_up') > 0
+    && LADDER.ladderUrl('20261214').indexOf('date=20261214') > 0);
+assert('TODO90 中文板名兜底解析：首板=1、二板=2、五板=5',
+    LADDER.boardHeightFromName('首板') === 1
+    && LADDER.boardHeightFromName('一板') === 1
+    && LADDER.boardHeightFromName('二板') === 2
+    && LADDER.boardHeightFromName('五板') === 5);
+const groupLadder = LADDER.parseBoardGroupLadder({
+    status_code: 0,
+    data: { tab_list: [{
+        tab_name: '题材A', board_list: [
+            { board_name: '首板', board_num: 1, tab_data: [
+                { stock_code: '000001', stock_name: '首板股A' },
+                { stock_code: '000002', stock_name: '首板股B' }
+            ] },
+            { board_name: '二板', board_num: 2, tab_data: [{ stock_code: '000003', stock_name: '二板股' }] }
+        ]
+    }, {
+        tab_name: '题材B', board_list: [
+            { board_name: '首板', board_num: 1, tab_data: [{ stock_code: '000001', stock_name: '首板股A' }] }
+        ]
+    }] }
+});
+assert('TODO90 board_group_data 解析含首板且跨题材去重取最高板',
+    groupLadder.length === 2 && groupLadder[0].height === 2 && groupLadder[1].height === 1
+    && groupLadder[1].stocks.length === 2
+    && groupLadder[1].stocks.some(function (s) { return s.code === '000001' && s.name === '首板股A'; })
+    && groupLadder[1].stocks.some(function (s) { return s.code === '000002'; }));
+const ladderRows = LADDER.buildRows(
+    [{ height: 3, number: 1, stocks: [{ code: '000001', name: '今日3板股', reasonType: 'AI' }] }],
+    [{ height: 2, number: 2, stocks: [
+        { code: '000001', name: '晋级股', reasonType: 'AI' },
+        { code: '000002', name: '断板股', reasonType: '机器人' }
+    ] }], true);
+const ladderRow3 = ladderRows.filter(function (r) { return r.height === 3; })[0];
+assert('TODO90 未晋级股票映射：昨日2板并入今日3板行，晋级率=晋级数/昨日2板数',
+    !!ladderRow3 && ladderRow3.rate === '50%' && ladderRow3.promoted === 1 && ladderRow3.prevTotal === 2
+    && ladderRow3.stocks.length === 2
+    && ladderRow3.stocks.some(function (s) { return s.code === '000001' && s.failed === false; })
+    && ladderRow3.stocks.some(function (s) { return s.code === '000002' && s.failed === true; }));
+const ladderRowsFirst = LADDER.buildRows(
+    [{ height: 2, number: 1, stocks: [{ code: '000011', name: '今日2板股' }] }],
+    [{ height: 1, number: 2, stocks: [
+        { code: '000011', name: '晋级首板' },
+        { code: '000012', name: '未晋级首板' }
+    ] }], true);
+const ladderRowFirst = ladderRowsFirst.filter(function (r) { return r.height === 2; })[0];
+assert('TODO90 昨日首板并入今日2板行（天梯接口不返回首板，由 board_group_data 提供）',
+    !!ladderRowFirst && ladderRowFirst.prevTotal === 2 && ladderRowFirst.promoted === 1
+    && ladderRowFirst.rate === '50%'
+    && ladderRowFirst.stocks.some(function (s) { return s.code === '000012' && s.failed === true; }));
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

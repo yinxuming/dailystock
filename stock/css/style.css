@@ -5,6 +5,10 @@
     box-sizing: border-box;
 }
 
+/* ===== 全局列宽常量由 js/layout_constants.js 注入到 documentElement =====
+ * style.css 只引用 var(--fp-*)，不再定义任何宽度值，避免 CSS/JS 两处重复维护。
+ */
+
 body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     background-color: #0f172a;
@@ -2360,7 +2364,7 @@ body.embedded .app-layout {
 }
 
 .fp-cat-bar {
-    flex: 0 0 250px;
+    flex: 0 0 var(--fp-cat-bar-width);
     position: sticky;
     top: 8px;
 }
@@ -2375,10 +2379,23 @@ body.embedded .app-layout {
     text-align: center;
     padding: 5px 6px;
 }
+/* 分类列加宽、数字列收窄：fixed 布局按常量分配，避免“分类”窄而数字列过宽 */
+.fp-cat-table {
+    table-layout: fixed;
+    width: 100%;
+}
+.fp-cat-table th:first-child,
+.fp-cat-table td.fp-cat-name {
+    width: var(--fp-cat-name-width);
+}
+.fp-cat-table th:not(:first-child),
+.fp-cat-table td:not(.fp-cat-name) {
+    width: var(--fp-cat-num-width);
+}
 
 .fp-cat-table td.fp-cat-name {
     text-align: left;
-    max-width: 110px;
+    max-width: var(--fp-cat-name-width);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -3305,6 +3322,39 @@ tr.fp-cat-selected td.fp-cat-name {
     border-bottom: 1px solid #334155;
     background: #0f172a;
 }
+/* TODO91 列设置首行紧凑开关 */
+.fp-col-compact-row {
+    border-bottom: 1px solid #334155;
+    background: rgba(59, 130, 246, 0.08);
+}
+.fp-col-compact-row .fp-col-name { color: #e2e8f0; font-weight: 500; }
+.fp-compact-on .fp-col-width { opacity: 0.4; pointer-events: none; }
+/* TODO91 紧凑模式：表格铺满可见宽度、各列按比例分配，容器不再横滚 */
+.fp-zt-list > .table-wrapper.fp-col-compact {
+    overflow-x: hidden !important;
+}
+table.fp-pool-table.fp-col-compact {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
+}
+table.fp-pool-table.fp-col-compact th,
+table.fp-pool-table.fp-col-compact td {
+    min-width: 0 !important;
+}
+/* 紧凑模式：列宽由 table_cols.js 按“默认/用户保存宽度”等比缩放后写内联，CSS 只负责容器不横滚 */
+/* 涨停原因：允许换行完整显示；紧凑模式宽度同样参与比例分配，不再用 CSS 固定覆盖 */
+table.fp-pool-table th.fp-reason-th,
+table.fp-pool-table td.fp-reason-cell {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    vertical-align: top;
+    line-height: 1.35;
+}
 .fp-col-panel-body {
     overflow-y: auto;
     padding: 6px 0;
@@ -3644,7 +3694,7 @@ tr.fp-cat-selected td.fp-cat-name {
 
     /* --- TODO33 实拍补漏：回测明细表（fp-bt-table，5列，截图实测"2026-0..."日期、
        "自定义.../Top5明..."列头截断） --- */
-    /* TODO34 二次修正（用户实拍）：560固定宽→112px/列，短内容"2/5"留大片空白、行高被屏外明细列撑高。
+    /* TODO34 二次修正（用户实拍）：560固定宽→80px/列，短内容"2/5"留大片空白、行高被屏外明细列撑高。
        改 table-layout:auto：列宽=内容；明细列限 max-width 避免被 5 个股票徽标撑到 250px+，
        整表总宽贴近内容、窄屏仅轻微横滚，紧凑无空白 */
     table.fp-bt-table {
@@ -3730,7 +3780,7 @@ tr.fp-cat-selected td.fp-cat-name {
    TODO51.2.5 修复滚动容器：.fp-zt-list 是 flex 子项，wrapper 必须锁宽，overflow-x:auto 才生效。
    TODO51.2.6 实拍修复：auto 布局会把"名称"列拉得过宽，且列设置 th.style.width 在 auto 下不稳定；
    改为 fixed 布局 + 每列显式宽度（名称=72px），宽度总和=表格宽度，列设置调宽即时生效；
-   涨停池展开分时预览时表格宽度增加 240px，预览列紧随代码列展现。 */
+   涨停池展开分时预览时表格宽度增加 210px，预览列紧随代码列展现。 */
 .fp-zt-list > .table-wrapper {
     width: 100%;
     max-width: 100%;
@@ -3749,79 +3799,100 @@ table.fp-pool-table {
     max-width: none;
 }
 
-/* TODO51.2.7：分时预览列常驻，表宽固定包含该列（默认列宽合计 1668px） */
+/* 列整合后表宽：统一由 :root 常量定义 */
 table.fp-pool-zt {
-    width: 1668px;
-    min-width: 1668px;
+    width: var(--fp-pool-zt-width);
+    min-width: var(--fp-pool-zt-width);
 }
 
 table.fp-pool-dt {
-    width: 748px;
-    min-width: 748px;
+    width: var(--fp-pool-dt-width);
+    min-width: var(--fp-pool-dt-width);
 }
 
 table.fp-pool-zb {
-    width: 802px;
-    min-width: 802px;
+    width: var(--fp-pool-zb-width);
+    min-width: var(--fp-pool-zb-width);
 }
 
-/* 涨停池默认列宽（含隐藏的分时预览列；顺序与 ztPoolTable 表头一致） */
-table.fp-pool-zt th:nth-child(1), table.fp-pool-zt td:nth-child(1) { width: 30px; }
-table.fp-pool-zt th:nth-child(2), table.fp-pool-zt td:nth-child(2) { width: 34px; }
-table.fp-pool-zt th:nth-child(3), table.fp-pool-zt td:nth-child(3) { width: 72px; }
-table.fp-pool-zt th:nth-child(4), table.fp-pool-zt td:nth-child(4) { width: 68px; }
-table.fp-pool-zt th:nth-child(5), table.fp-pool-zt td:nth-child(5) { width: 240px; }
-table.fp-pool-zt th:nth-child(6), table.fp-pool-zt td:nth-child(6) { width: 56px; }
-table.fp-pool-zt th:nth-child(7), table.fp-pool-zt td:nth-child(7) { width: 64px; }
-table.fp-pool-zt th:nth-child(8), table.fp-pool-zt td:nth-child(8) { width: 76px; }
-table.fp-pool-zt th:nth-child(9), table.fp-pool-zt td:nth-child(9) { width: 76px; }
-table.fp-pool-zt th:nth-child(10), table.fp-pool-zt td:nth-child(10) { width: 50px; }
-table.fp-pool-zt th:nth-child(11), table.fp-pool-zt td:nth-child(11) { width: 76px; }
-table.fp-pool-zt th:nth-child(12), table.fp-pool-zt td:nth-child(12) { width: 54px; }
-table.fp-pool-zt th:nth-child(13), table.fp-pool-zt td:nth-child(13) { width: 70px; }
-table.fp-pool-zt th:nth-child(14), table.fp-pool-zt td:nth-child(14) { width: 70px; }
-table.fp-pool-zt th:nth-child(15), table.fp-pool-zt td:nth-child(15) { width: 44px; }
-table.fp-pool-zt th:nth-child(16), table.fp-pool-zt td:nth-child(16) { width: 54px; }
-table.fp-pool-zt th:nth-child(17), table.fp-pool-zt td:nth-child(17) { width: 46px; }
-table.fp-pool-zt th:nth-child(18), table.fp-pool-zt td:nth-child(18) { width: 76px; }
-table.fp-pool-zt th:nth-child(19), table.fp-pool-zt td:nth-child(19) { width: 52px; }
-table.fp-pool-zt th:nth-child(20), table.fp-pool-zt td:nth-child(20) { width: 180px; }
-table.fp-pool-zt th:nth-child(21), table.fp-pool-zt td:nth-child(21) { width: 88px; }
-table.fp-pool-zt th:nth-child(22), table.fp-pool-zt td:nth-child(22) { width: 92px; }
+/* 涨停池默认列宽（顺序与 ztPoolTable 表头一致） */
+table.fp-pool-zt th:nth-child(1), table.fp-pool-zt td:nth-child(1) { width: var(--fp-col-check); }
+table.fp-pool-zt th:nth-child(2), table.fp-pool-zt td:nth-child(2) { width: var(--fp-col-rank); }
+table.fp-pool-zt th:nth-child(3), table.fp-pool-zt td:nth-child(3) { width: var(--fp-col-stock); }
+table.fp-pool-zt th:nth-child(4), table.fp-pool-zt td:nth-child(4) { width: var(--fp-col-preview); }
+table.fp-pool-zt th:nth-child(5), table.fp-pool-zt td:nth-child(5) { width: var(--fp-col-change); }
+table.fp-pool-zt th:nth-child(6), table.fp-pool-zt td:nth-child(6) { width: var(--fp-col-amount); }
+table.fp-pool-zt th:nth-child(7), table.fp-pool-zt td:nth-child(7) { width: var(--fp-col-float-mv); }
+table.fp-pool-zt th:nth-child(8), table.fp-pool-zt td:nth-child(8) { width: var(--fp-col-turnover); }
+table.fp-pool-zt th:nth-child(9), table.fp-pool-zt td:nth-child(9) { width: var(--fp-col-seal-fund); }
+table.fp-pool-zt th:nth-child(10), table.fp-pool-zt td:nth-child(10) { width: var(--fp-col-seal-ratio); }
+table.fp-pool-zt th:nth-child(11), table.fp-pool-zt td:nth-child(11) { width: var(--fp-col-first-seal); }
+table.fp-pool-zt th:nth-child(12), table.fp-pool-zt td:nth-child(12) { width: var(--fp-col-last-seal); }
+table.fp-pool-zt th:nth-child(13), table.fp-pool-zt td:nth-child(13) { width: var(--fp-col-open); }
+table.fp-pool-zt th:nth-child(14), table.fp-pool-zt td:nth-child(14) { width: var(--fp-col-seal-rate); }
+table.fp-pool-zt th:nth-child(15), table.fp-pool-zt td:nth-child(15) { width: var(--fp-col-lb); }
+table.fp-pool-zt th:nth-child(16), table.fp-pool-zt td:nth-child(16) { width: var(--fp-col-lb-days); }
+table.fp-pool-zt th:nth-child(17), table.fp-pool-zt td:nth-child(17) { width: var(--fp-col-reason); }
+table.fp-pool-zt th:nth-child(18), table.fp-pool-zt td:nth-child(18) { width: var(--fp-col-lhb); }
+table.fp-pool-zt th:nth-child(19), table.fp-pool-zt td:nth-child(19) { width: var(--fp-col-industry); }
 
-/* 跌停/炸板池默认列宽（列数较少，宽度总和与表格宽度一致） */
-table.fp-pool-dt th:nth-child(1), table.fp-pool-dt td:nth-child(1) { width: 30px; }
-table.fp-pool-dt th:nth-child(2), table.fp-pool-dt td:nth-child(2) { width: 34px; }
-table.fp-pool-dt th:nth-child(3), table.fp-pool-dt td:nth-child(3) { width: 72px; }
-table.fp-pool-dt th:nth-child(4), table.fp-pool-dt td:nth-child(4) { width: 68px; }
-table.fp-pool-dt th:nth-child(5), table.fp-pool-dt td:nth-child(5) { width: 56px; }
-table.fp-pool-dt th:nth-child(6), table.fp-pool-dt td:nth-child(6) { width: 64px; }
-table.fp-pool-dt th:nth-child(7), table.fp-pool-dt td:nth-child(7) { width: 76px; }
-table.fp-pool-dt th:nth-child(8), table.fp-pool-dt td:nth-child(8) { width: 50px; }
-table.fp-pool-dt th:nth-child(9), table.fp-pool-dt td:nth-child(9) { width: 76px; }
-table.fp-pool-dt th:nth-child(10), table.fp-pool-dt td:nth-child(10) { width: 70px; }
-table.fp-pool-dt th:nth-child(11), table.fp-pool-dt td:nth-child(11) { width: 60px; }
-table.fp-pool-dt th:nth-child(12), table.fp-pool-dt td:nth-child(12) { width: 92px; }
+/* 跌停池默认列宽 */
+table.fp-pool-dt th:nth-child(1), table.fp-pool-dt td:nth-child(1) { width: var(--fp-col-check); }
+table.fp-pool-dt th:nth-child(2), table.fp-pool-dt td:nth-child(2) { width: var(--fp-col-rank); }
+table.fp-pool-dt th:nth-child(3), table.fp-pool-dt td:nth-child(3) { width: var(--fp-col-stock); }
+table.fp-pool-dt th:nth-child(4), table.fp-pool-dt td:nth-child(4) { width: var(--fp-col-change); }
+table.fp-pool-dt th:nth-child(5), table.fp-pool-dt td:nth-child(5) { width: var(--fp-col-amount); }
+table.fp-pool-dt th:nth-child(6), table.fp-pool-dt td:nth-child(6) { width: var(--fp-col-turnover); }
+table.fp-pool-dt th:nth-child(7), table.fp-pool-dt td:nth-child(7) { width: var(--fp-col-seal-fund); }
+table.fp-pool-dt th:nth-child(8), table.fp-pool-dt td:nth-child(8) { width: var(--fp-col-last-seal); }
+table.fp-pool-dt th:nth-child(9), table.fp-pool-dt td:nth-child(9) { width: var(--fp-col-dt-lb); }
+table.fp-pool-dt th:nth-child(10), table.fp-pool-dt td:nth-child(10) { width: var(--fp-col-industry); }
 
-table.fp-pool-zb th:nth-child(1), table.fp-pool-zb td:nth-child(1) { width: 30px; }
-table.fp-pool-zb th:nth-child(2), table.fp-pool-zb td:nth-child(2) { width: 34px; }
-table.fp-pool-zb th:nth-child(3), table.fp-pool-zb td:nth-child(3) { width: 72px; }
-table.fp-pool-zb th:nth-child(4), table.fp-pool-zb td:nth-child(4) { width: 68px; }
-table.fp-pool-zb th:nth-child(5), table.fp-pool-zb td:nth-child(5) { width: 56px; }
-table.fp-pool-zb th:nth-child(6), table.fp-pool-zb td:nth-child(6) { width: 64px; }
-table.fp-pool-zb th:nth-child(7), table.fp-pool-zb td:nth-child(7) { width: 70px; }
-table.fp-pool-zb th:nth-child(8), table.fp-pool-zb td:nth-child(8) { width: 70px; }
-table.fp-pool-zb th:nth-child(9), table.fp-pool-zb td:nth-child(9) { width: 76px; }
-table.fp-pool-zb th:nth-child(10), table.fp-pool-zb td:nth-child(10) { width: 50px; }
-table.fp-pool-zb th:nth-child(11), table.fp-pool-zb td:nth-child(11) { width: 70px; }
-table.fp-pool-zb th:nth-child(12), table.fp-pool-zb td:nth-child(12) { width: 50px; }
-table.fp-pool-zb th:nth-child(13), table.fp-pool-zb td:nth-child(13) { width: 92px; }
+/* 炸板池默认列宽 */
+table.fp-pool-zb th:nth-child(1), table.fp-pool-zb td:nth-child(1) { width: var(--fp-col-check); }
+table.fp-pool-zb th:nth-child(2), table.fp-pool-zb td:nth-child(2) { width: var(--fp-col-rank); }
+table.fp-pool-zb th:nth-child(3), table.fp-pool-zb td:nth-child(3) { width: var(--fp-col-stock); }
+table.fp-pool-zb th:nth-child(4), table.fp-pool-zb td:nth-child(4) { width: var(--fp-col-change); }
+table.fp-pool-zb th:nth-child(5), table.fp-pool-zb td:nth-child(5) { width: var(--fp-col-limit-price); }
+table.fp-pool-zb th:nth-child(6), table.fp-pool-zb td:nth-child(6) { width: var(--fp-col-gap); }
+table.fp-pool-zb th:nth-child(7), table.fp-pool-zb td:nth-child(7) { width: var(--fp-col-amount); }
+table.fp-pool-zb th:nth-child(8), table.fp-pool-zb td:nth-child(8) { width: var(--fp-col-turnover); }
+table.fp-pool-zb th:nth-child(9), table.fp-pool-zb td:nth-child(9) { width: var(--fp-col-first-seal); }
+table.fp-pool-zb th:nth-child(10), table.fp-pool-zb td:nth-child(10) { width: var(--fp-col-zb-open); }
+table.fp-pool-zb th:nth-child(11), table.fp-pool-zb td:nth-child(11) { width: var(--fp-col-industry); }
 
 table.fp-pool-table th,
 table.fp-pool-table td {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+/* 列整合：股票/涨幅/连板三列内部上下两行，副行小字体 */
+.fp-stock-cell,
+.fp-change-cell,
+.fp-lb-cell {
+    line-height: 1.25;
+    vertical-align: middle;
+}
+.fp-stock-code,
+.fp-price-sub {
+    display: block;
+    margin-top: 1px;
+    font-size: 11px;
+    font-weight: 400;
+    color: #94a3b8;
+}
+.fp-change-main,
+.fp-lb-main {
+    display: block;
+}
+.fp-lb-sub {
+    display: block;
+    margin-top: 1px;
+}
+.fp-lb-sub .fp-type-badge {
+    font-size: 10px;
+    padding: 0 4px;
 }
 
 .fp-source-label {
@@ -3840,15 +3911,15 @@ table.fp-pool-table td.fp-preview-col {
 }
 
 table.fp-pool-table td.fp-preview-col {
-    width: 240px;
-    min-width: 240px;
+    width: var(--fp-col-preview);
+    min-width: var(--fp-col-preview);
     background: #111a2e;
 }
 
 .fp-spark {
     display: block;
-    width: 240px;
-    height: 56px;
+    width: var(--fp-col-preview);
+    height: var(--fp-spark-h);
     overflow: visible;
 }
 
@@ -3878,10 +3949,6 @@ td.fp-preview-col .fp-spark-line {
 }
 
 .fp-reason-cell {
-    max-width: 180px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     cursor: pointer;
     color: #2563eb;
 }

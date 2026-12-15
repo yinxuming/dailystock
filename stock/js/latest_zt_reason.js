@@ -132,6 +132,21 @@ const LatestZTReason = (function () {
         return get(code) || '';
     }
 
+    /**
+     * 统一股票对象取值：兼容接口 reason_type / 规范化 reasonType 两种字段名。
+     * 供涨跌停池原因列、连板梯队 hover 等共用，避免各处重复判断字段。
+     * @param {Object|string} row 股票对象或股票代码
+     * @param {*} apiValue 当 row 为代码时传入的接口原因值
+     * @returns {string} 展示用涨停原因
+     */
+    function reasonOfStock(row, apiValue) {
+        if (row && typeof row === 'object') {
+            const value = row.reasonType === undefined ? row.reason_type : row.reasonType;
+            return resolve(row.code, value);
+        }
+        return resolve(row, apiValue);
+    }
+
     // 页面加载后自动预取；不影响同页后续渲染，接口有效数据始终优先
     load();
 
@@ -140,6 +155,7 @@ const LatestZTReason = (function () {
         load,
         get,
         resolve,
+        reasonOfStock,
         ready: load,
         date: () => cacheDate,
         cacheFresh: isCacheFresh

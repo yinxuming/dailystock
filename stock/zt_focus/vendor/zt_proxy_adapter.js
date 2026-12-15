@@ -1440,7 +1440,20 @@
             window.addEventListener('hashchange', function () {
                 var r2 = currentRoute();
                 if (r2) lsSet(LAST_TAB_KEY, r2);
+                // TODO90：顶层“连板天梯”路由直接切到自建页面（不再展示 vendor 原站天梯）
+                if (!window.__ZT_LADDER__) return;
+                if (r2 === '/linkBoardLadder') window.__ZT_LADDER__.activateRoute();
+                else window.__ZT_LADDER__.deactivateRoute();
             });
+        }
+        // vendor 路由可能用 history.replaceState 改 hash 且不触发 hashchange，低频轮询兜底
+        if (typeof window.setInterval === 'function') {
+            window.setInterval(function () {
+                if (!window.__ZT_LADDER__) return;
+                var r3 = currentRoute();
+                if (r3 === '/linkBoardLadder') window.__ZT_LADDER__.activateRoute();
+                else window.__ZT_LADDER__.deactivateRoute();
+            }, 400);
         }
     }
     initTabMemory();
@@ -2284,7 +2297,7 @@
      */
     var ZtClassify = (function () {
         // 自建 tab 栏标签：涨停池为首位并作为默认页，涨停分类放在涨停池后面；原站栏整体隐藏
-        var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池'];
+        var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池', '连板天梯'];
         // 原站池类型值：直接调用 TabPanel.handleTabClick(value)，避免隐藏 DOM 后模拟点击失效
         // 涨停分类无原站池类型（空串），其余按下标与原站 tabList 对应
         // TODO74：声明提升到适配器外层作用域，供 ZtClassify 与盘中定时刷新 triggerDataRefresh 共用
@@ -2754,6 +2767,9 @@
                     // v143：追踪面板同理（state.active=false 但追踪在接管原表），
                     // 且退出追踪必须调 ZtTrack.hide() 恢复原表——deactivate() 只管分类面板。
                     var trackActive = window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive();
+                    var ladderActive = window.__ZT_LADDER__ && window.__ZT_LADDER__.isActive
+                        && window.__ZT_LADDER__.isActive();
+                    if (ladderActive && window.__ZT_LADDER__.hide) window.__ZT_LADDER__.hide();
                     // idx=1 由 activate() 内部既有互斥逻辑收尾，无需重复 hide
                     if (idx === 1) { activate(); return; }
                     // TODO85：涨停追踪面板（不切池、隐藏原表，与分类面板互斥）
@@ -2762,8 +2778,15 @@
                         window.__ZT_TRACK__.toggle();
                         return;
                     }
-                    // TAB_LABELS 比 TAB_VALUES 多"分类/追踪"两个自建项（idx1/2），
-                    // 池 tab 需映射到 TAB_VALUES 真实下标：idx3+ → idx-1
+                    // TODO90：自建连板天梯面板（idx7 无对应原站池，直接接管内容区）
+                    if (idx === 7) {
+                        deactivate();
+                        if (trackActive) window.__ZT_TRACK__.hide();
+                        window.__ZT_LADDER__.activate();
+                        return;
+                    }
+                    // TAB_LABELS 比 TAB_VALUES 多"分类/追踪/天梯"三个自建项（idx1/2/7），
+                    // 池 tab 需映射到 TAB_VALUES 真实下标：idx3~6 → idx-1
                     var vIdx = idx > 2 ? idx - 1 : idx;
                     if (idx > 2 && !state.active && !trackActive
                         && refreshPoolTabIfCurrent(TAB_VALUES[vIdx])) return;
@@ -2778,13 +2801,18 @@
             state.bar = bar;
             state.tab = bar.children[0];
             var trackActive = window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive();
-            if (!state.active && !trackActive) {
-                // 未激活分类/追踪时跟随原站选中 tab 高亮
+            var ladderActive = window.__ZT_LADDER__ && window.__ZT_LADDER__.isActive
+                && window.__ZT_LADDER__.isActive();
+            if (!state.active && !trackActive && !ladderActive) {
+                // 未激活分类/追踪/天梯时跟随原站选中 tab 高亮
                 var sel = origBar ? origBar.querySelector('.tab-item.select') : null;
                 var selText = sel ? String(sel.textContent || '').trim() : '涨停池';
                 for (var k2 = 0; k2 < bar.children.length; k2++) {
                     bar.children[k2].classList.toggle('on', TAB_LABELS[k2] === selText);
                 }
+            } else if (ladderActive) {
+                // TODO90：自建天梯激活时保持天梯高亮（bar 重建后不丢）
+                markTab(7);
             } else if (trackActive) {
                 // TODO85：追踪激活时保持追踪高亮（bar 重建后不丢）
                 markTab(2);
@@ -2797,7 +2825,8 @@
                 bar.__ztRestored = true;
                 setTimeout(function () {
                     if (!document.contains(bar) || state.userInteracted || state.active
-                        || (window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive())) return;
+                        || (window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive())
+                        || (window.__ZT_LADDER__ && window.__ZT_LADDER__.isActive())) return;
                     deactivate();
                     markTab(0);
                     switchOriginalTab(0);
@@ -2826,7 +2855,7 @@
             if (!box) return null;
             // v171：ZtTrack 面板 class 为「zt-cls-panel zt-track-panel」，追踪先创建时
             // 原选择器会误命中它 → 两模块共用同一 DOM 互相覆写（分类 tab 选中却显示追踪菜单）
-            var panel = box.querySelector('.zt-cls-panel:not(.zt-track-panel)');
+            var panel = box.querySelector('.zt-cls-panel:not(.zt-track-panel):not(.zt-ladder-panel)');
             if (!panel) {
                 panel = document.createElement('div');
                 panel.className = 'zt-cls-panel';
@@ -2879,6 +2908,7 @@
         /** 激活：以原站当前行序为「全部」数据 → 隐藏原表 → 显示面板 → 拉分类数据 */
         function activate() {
             if (window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive()) window.__ZT_TRACK__.hide();  // TODO85 互斥
+            if (window.__ZT_LADDER__ && window.__ZT_LADDER__.hide) window.__ZT_LADDER__.hide();      // TODO90 互斥
             if (!ensureTab()) return;
             var restored = tryRestorePoolCache();
             // v173 诊断：统计 ztPoolRows 中"残缺行"数量（code 在但缺涨停池专有字段）——
@@ -3753,6 +3783,9 @@
             BestWindSummary.sync();
             // TODO67：涨停分类自建容器（tab 注入；激活态维持隐藏/渲染，签名变化才写 DOM）
             ZtClassify.sync();
+            // TODO90：自建连板天梯面板（仅池内 tab 模式参与 MutationObserver 重建；
+            // 顶层 /linkBoardLadder 路由由 hashchange/启动钩子单独接管，避免观察器内反复写 DOM 卡死）
+            ZtLadder.sync();
             // TODO76：炸板池默认按最后涨停时间降序（initSort 实例覆盖：剔除污染列 + 默认排序 + 无红标）
             ensureOpenPoolSort();
             // TODO62：打板预警自建容器只在接口数据到达时由 scheduleWarningRender 调用，
@@ -3865,13 +3898,15 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=102';  // v168：日期榜红字前N可在涨停聚焦设置弹窗调整（CSS 内容未变）
+        link.href = 'vendor/zt_ui_override.css?v=107';  // TODO90：同板数同背景 + 单元格左对齐
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
             var observer = new MutationObserver(function () { applyUiOverrides(); });
             observer.observe(document.documentElement || document, { childList: true, subtree: true });
         }
+        // TODO90：启动/刷新时仅做一次顶层路由判定；后续切换由 hashchange 接管，不进入 MutationObserver
+        if (currentRoute() === '/linkBoardLadder' && window.__ZT_LADDER__) window.__ZT_LADDER__.activateRoute();
         // 宽度覆盖（右移让出 mini 分时列 + 列宽调整）应用后通知原站 Swiper 重新计算，
         // 确保右侧列铺满内容区且 transform 不残留过期偏移
         setTimeout(function () {
@@ -4008,6 +4043,472 @@
             }
         }
     };
+
+    /**
+     * TODO90：自建连板天梯页面。
+     * 原站天梯面板仅承担六张卡片中的展示，交互和数据结构都不稳定；这里直接用
+     * continuous_limit_up 接口自建一个轻量页面：当日天梯 + 可选未晋级股票 + 晋级率。
+     * 不改写 vendor：只在自建 tab 激活时隐藏原表并接管内容区。
+     */
+    var ZtLadder = (function () {
+        var FAILED_KEY = 'zt_ladder_failed_v1';
+        var state = {
+            active: false, routeMode: false, panel: null, header: null, table: null,
+            date: '', loading: false, error: '', sig: ''
+        };
+        var cache = { date: '', prevDate: '', today: [], prev: [] };
+
+        /** 读取/保存复选框状态（涨停原因沿用 TODO71 的 key，避免两套开关语义不一致） */
+        function lsRead(key) {
+            try { return window.localStorage.getItem(key); } catch (e) { return null; }
+        }
+        function lsWrite(key, value) {
+            try { window.localStorage.setItem(key, value); } catch (e) { /* 存储失败不影响本次展示 */ }
+        }
+        function reasonOn() {
+            var v = lsRead(LADDER_REASON_KEY);
+            return v === null || v === '1';
+        }
+        function failedOn() {
+            return lsRead(FAILED_KEY) === '1';
+        }
+        function setReason(on) {
+            lsWrite(LADDER_REASON_KEY, on ? '1' : '0');
+            state.sig = '';
+            render();
+        }
+        function setFailed(on) {
+            lsWrite(FAILED_KEY, on ? '1' : '0');
+            state.sig = '';
+            if (on) load(true);
+            else render();
+        }
+
+        /** 当前交易日：优先取原站根 Vue 的 nowDate，回退适配器捕获日期/北京时间 */
+        function currentDate() {
+            var vm = ztRootVm();
+            var d = vm && vm.nowDate;
+            if (d && /^\d{8}$/.test(String(d))) return String(d);
+            if (ztDate && /^\d{8}$/.test(String(ztDate))) return String(ztDate);
+            return String(bjToday());
+        }
+        /** 上一交易日（YYYYMMDD）：复用 TODO87 跳周末函数，避免跨日字符串手写 */
+        function prevDate(dateStr) {
+            var d = String(dateStr || '');
+            if (!/^\d{8}$/.test(d)) return '';
+            return ztDateShift(d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6), -1).replace(/-/g, '');
+        }
+        /** 天梯接口 URL：filter 与历史 zt_data.js 保持一致，不请求多余字段 */
+        function ladderUrl(dateStr) {
+            return 'https://data.10jqka.com.cn/dataapi/limit_up/continuous_limit_up'
+                + '?filter=' + encodeURIComponent('HS,GEM2STAR')
+                + '&date=' + encodeURIComponent(dateStr) + '&_=' + Date.now();
+        }
+        /** 直连失败时回退到现有代理，避免自建模梯形页面因 Origin 被拒而一直空白 */
+        function ladderProxyUrl(url) {
+            var base = String(proxyBase() || PROXY_FALLBACK).replace(/\/+$/, '');
+            return base + '/proxy?target=' + encodeURIComponent(url);
+        }
+        function fetchJsonOnce(url) {
+            return window.fetch(url, { credentials: 'omit' }).then(function (resp) {
+                if (!resp || resp.ok === false) throw new Error('HTTP ' + (resp && resp.status));
+                return resp.json();
+            });
+        }
+        function getJson(url) {
+            if (!window.fetch) return Promise.reject(new Error('当前环境不支持 fetch'));
+            return fetchJsonOnce(url).catch(function () {
+                return fetchJsonOnce(ladderProxyUrl(url));
+            });
+        }
+
+        /** 接口代码补零：天梯接口可能返回 1~6 位数字，统一成 6 位代码 */
+        function ladderCode(value) {
+            var m = String(value === undefined || value === null ? '' : value).match(/\d{1,6}/);
+            return m ? m[0].padStart(6, '0') : '';
+        }
+
+        /**
+         * 解析 continuous_limit_up 响应为统一分组。
+         * 主流程：校验 status_code → 读取 data 数组 → 代码补零 → 按 height 倒序。
+         */
+        function parseLadderResponse(resp) {
+            var raw = Array.isArray(resp) ? resp
+                : (resp && resp.status_code === 0 && Array.isArray(resp.data) ? resp.data : []);
+            var groups = [];
+            for (var i = 0; i < raw.length; i++) {
+                var g = raw[i] || {};
+                var height = Number(g.height) || 0;
+                var list = [];
+                var codes = Array.isArray(g.code_list) ? g.code_list : [];
+                for (var j = 0; j < codes.length; j++) {
+                    var s = codes[j] || {};
+                    var code = ladderCode(s.code || s.stock_code || s.ths_code);
+                    if (!code) continue;
+                    list.push({
+                        code: code,
+                        name: String(s.name || s.stock_name || ''),
+                        reasonType: String(s.reason_type || s.reason || ''),
+                        continueNum: Number(s.continue_num) || 0
+                    });
+                }
+                if (height > 0 && list.length) {
+                    groups.push({ height: height, number: Number(g.number) || list.length, stocks: list });
+                }
+            }
+            return groups.sort(function (a, b) { return b.height - a.height; });
+        }
+
+        /**
+         * 从中文板名兜底解析板数（board_num 缺失时用）：一板/首板=1，二板=2 … 十板=10。
+         * 主流程：先匹配首板/一板 → 再匹配中文数字+板 → 查表返回。
+         */
+        function boardHeightFromName(name) {
+            var s = String(name || '');
+            if (/首板|一板/.test(s)) return 1;
+            var m = s.match(/([二三四五六七八九十]+)板/);
+            if (!m) return 0;
+            var map = { '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+            return map[m[1]] || 0;
+        }
+
+        /**
+         * 解析 board_group_data 为连板天梯分组（含首板），仅勾选「未晋级股票」时请求。
+         * continuous_limit_up 不返回首板，昨日完整板数必须用题材分类接口；
+         * 主流程：遍历 tab_list→board_list→tab_data → 按股票代码去重取最高板 → 按板数分组倒序。
+         */
+        function parseBoardGroupLadder(resp) {
+            var tabs = (resp && resp.status_code === 0 && resp.data && Array.isArray(resp.data.tab_list))
+                ? resp.data.tab_list : [];
+            var byCode = Object.create(null);
+            for (var i = 0; i < tabs.length; i++) {
+                var tab = tabs[i] || {};
+                var boards = Array.isArray(tab.board_list) ? tab.board_list : [];
+                for (var j = 0; j < boards.length; j++) {
+                    var board = boards[j] || {};
+                    var height = Number(board.board_num) || boardHeightFromName(board.board_name);
+                    if (!height) continue;
+                    var stocks = Array.isArray(board.tab_data) ? board.tab_data : [];
+                    for (var k = 0; k < stocks.length; k++) {
+                        var s = stocks[k] || {};
+                        var code = ladderCode(s.stock_code || s.ths_code);
+                        if (!code) continue;
+                        var old = byCode[code];
+                        if (!old || height > old.height) {
+                            byCode[code] = {
+                                code: code, name: String(s.stock_name || ''),
+                                reasonType: '', continueNum: height, height: height
+                            };
+                        }
+                    }
+                }
+            }
+            var groups = [];
+            var byHeight = Object.create(null);
+            for (var code in byCode) {
+                if (!Object.prototype.hasOwnProperty.call(byCode, code)) continue;
+                var st = byCode[code];
+                var g = byHeight[st.height];
+                if (!g) {
+                    g = byHeight[st.height] = { height: st.height, number: 0, stocks: [] };
+                    groups.push(g);
+                }
+                g.stocks.push({ code: st.code, name: st.name, reasonType: st.reasonType, continueNum: st.continueNum });
+                g.number++;
+            }
+            return groups.sort(function (a, b) { return b.height - a.height; });
+        }
+
+        /**
+         * 构造天梯行：今日分组 + 昨日低一板未晋级股票。
+         * 口径：昨日 N 板对应今日 N+1 板行（如昨日 2 板 → 今日 3 板行、昨日首板 → 今日 2 板行）；
+         * 晋级=昨日 N 板股票今日达到 N+1 板及以上，晋级率=晋级数/昨日 N 板总数。
+         * 主流程：建立今日代码→板数索引 → 遍历昨日分组并入对应 N+1 行 → 标记未晋级 → 按板数倒序。
+         */
+        function buildRows(todayGroups, prevGroups, showFailed) {
+            var rows = [];
+            var todayHeight = {};
+            var byHeight = {};
+            var i, j;
+            for (i = 0; i < (todayGroups || []).length; i++) {
+                var g = todayGroups[i];
+                var stocks = [];
+                for (j = 0; j < g.stocks.length; j++) {
+                    var st = Object.assign({}, g.stocks[j], { failed: false });
+                    stocks.push(st);
+                    todayHeight[st.code] = g.height;
+                }
+                var row = { height: g.height, stocks: stocks, rate: null, prevTotal: 0, promoted: 0 };
+                rows.push(row);
+                byHeight[g.height] = row;
+            }
+            if (showFailed) {
+                for (i = 0; i < (prevGroups || []).length; i++) {
+                    var pg = prevGroups[i];
+                    var targetH = pg.height + 1;
+                    var target = byHeight[targetH];
+                    if (!target) {
+                        target = { height: targetH, stocks: [], rate: null, prevTotal: 0, promoted: 0 };
+                        rows.push(target);
+                        byHeight[targetH] = target;
+                    }
+                    target.prevTotal += pg.stocks.length;
+                    for (j = 0; j < pg.stocks.length; j++) {
+                        var pst = pg.stocks[j];
+                        var nowH = Number(todayHeight[pst.code]) || 0;
+                        if (nowH >= targetH) {
+                            target.promoted++;
+                            continue;
+                        }
+                        var existed = null;
+                        for (var k = 0; k < target.stocks.length; k++) {
+                            if (target.stocks[k].code === pst.code) { existed = target.stocks[k]; break; }
+                        }
+                        if (existed) {
+                            existed.failed = true;
+                        } else {
+                            target.stocks.push(Object.assign({}, pst, { failed: true }));
+                        }
+                    }
+                    target.rate = target.prevTotal
+                        ? Math.round(target.promoted * 100 / target.prevTotal) + '%' : '0%';
+                }
+            }
+            return rows.sort(function (a, b) { return b.height - a.height; });
+        }
+
+        /** 文本转义：接口名称/原因直接进 innerHTML，必须防止尖括号破坏结构 */
+        function esc(value) {
+            return String(value === undefined || value === null ? '' : value)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+        /** 原因文本：接口字段优先，缺失时由共用 LatestZTReason 缓存兜底 */
+        function stockReason(stock) {
+            return reasonText({ code: stock.code, reason_type: stock.reasonType });
+        }
+
+        /** 幂等创建面板（独立 class，避免被分类/追踪模块误命中） */
+        function ensurePanel() {
+            var box = document.querySelector('.stcokList-box');
+            if (!box && state.routeMode) box = document.getElementById('app') || document.body;  // 顶层 /linkBoardLadder 路由无池列表容器
+            if (!box) return null;
+            var panel = box.querySelector('.zt-ladder-panel');
+            if (!panel) {
+                panel = document.createElement('div');
+                panel.className = 'zt-cls-panel zt-ladder-panel' + (state.routeMode ? ' zt-ladder-route-panel' : '');
+                panel.style.display = 'none';
+                panel.innerHTML = '<div class="zt-ladder-toolbar">'
+                    + '<label class="zt-ladder-check"><input type="checkbox" data-zt-ladder-reason>涨停原因</label>'
+                    + '<label class="zt-ladder-check"><input type="checkbox" data-zt-ladder-failed>未晋级股票</label>'
+                    + '<span class="zt-ladder-meta"></span></div>'
+                    + '<div class="zt-ladder-body"></div>';
+                panel.addEventListener('change', function (e) {
+                    var t = e.target;
+                    if (!t || !t.getAttribute) return;
+                    if (t.getAttribute('data-zt-ladder-reason') !== null) setReason(!!t.checked);
+                    if (t.getAttribute('data-zt-ladder-failed') !== null) setFailed(!!t.checked);
+                });
+                var anchor = box.querySelector('.zt-track-panel')
+                    || box.querySelector('.zt-cls-panel:not(.zt-ladder-panel)')
+                    || box.querySelector('.table-wrapper');
+                if (anchor && anchor.parentNode === box) box.insertBefore(panel, anchor.nextSibling);
+                else box.appendChild(panel);
+            }
+            return panel;
+        }
+
+        /** 隐藏/恢复原站表头与表体（与分类/追踪面板同口径） */
+        function hideOriginal(show) {
+            var box = document.querySelector('.stcokList-box');
+            if (!box) return;
+            state.header = box.querySelector('.select-wrapper-top .tab-box');
+            state.table = box.querySelector('.table-wrapper');
+            if (state.header) state.header.style.display = show ? 'none' : '';
+            if (state.table) state.table.style.display = show ? 'none' : '';
+        }
+
+        /** 顶层连板天梯路由：隐藏 vendor 原站天梯内容，并给 body 打标记供 CSS 接管 */
+        function hideRouteOriginal(show) {
+            if (document.body && document.body.classList) {
+                document.body.classList.toggle('zt-ladder-route-active', show);
+            }
+            var ladder = document.querySelector('.board-ladder');
+            if (ladder) ladder.style.display = show ? 'none' : '';
+        }
+
+        /**
+         * 拉取天梯数据：今日始终走 continuous_limit_up；
+         * 仅勾选「未晋级股票」时额外用 board_group_data 拉上一交易日完整板数（含首板），
+         * 不复用天梯接口取昨日连板数（该接口不返回首板）。
+         */
+        function load(force) {
+            var date = currentDate();
+            var pDate = failedOn() ? prevDate(date) : '';
+            if (!force && cache.date === date && cache.today.length
+                && (!failedOn() || cache.prevDate === pDate)) {
+                render();
+                return Promise.resolve(true);
+            }
+            if (state.loading) return Promise.resolve(false);
+            state.loading = true;
+            state.error = '';
+            state.date = date;
+            render();
+            var tasks = [getJson(ladderUrl(date))];
+            if (pDate) tasks.push(getJson(classifyUrl(pDate)));
+            return Promise.all(tasks).then(function (results) {
+                cache.date = date;
+                cache.prevDate = pDate;
+                cache.today = parseLadderResponse(results[0]);
+                cache.prev = pDate ? parseBoardGroupLadder(results[1]) : [];
+                state.loading = false;
+                render();
+                return true;
+            }).catch(function (e) {
+                state.loading = false;
+                state.error = e && e.message ? e.message : String(e);
+                render();
+                return false;
+            });
+        }
+
+        /** 渲染自建天梯：签名不变时跳过 DOM 写入，避免 MutationObserver 无限重放 */
+        function render() {
+            if (!state.active || !state.panel) return;
+            var panel = state.panel;
+            var reasonCb = panel.querySelector('[data-zt-ladder-reason]');
+            var failedCb = panel.querySelector('[data-zt-ladder-failed]');
+            var meta = panel.querySelector('.zt-ladder-meta');
+            var body = panel.querySelector('.zt-ladder-body');
+            if (!reasonCb || !failedCb || !meta || !body) return;
+            reasonCb.checked = reasonOn();
+            failedCb.checked = failedOn();
+            meta.textContent = '日期 ' + state.date
+                + (failedOn() ? ' · 对比上一交易日 ' + cache.prevDate : '')
+                + ' · 今日 ' + cache.today.length + ' 组';
+            var rows = buildRows(cache.today, failedOn() ? cache.prev : [], failedOn());
+            var sig = JSON.stringify([state.date, reasonOn(), failedOn(), state.error, rows]);
+            if (sig === state.sig) return;
+            state.sig = sig;
+            if (state.error) {
+                body.innerHTML = '<div class="zt-ladder-empty">连板天梯加载失败：' + esc(state.error) + '</div>';
+                return;
+            }
+            if (!cache.today.length) {
+                body.innerHTML = '<div class="zt-ladder-empty">'
+                    + (state.loading ? '连板天梯加载中…' : '当前交易日暂无连板天梯数据') + '</div>';
+                return;
+            }
+            var html = '';
+            for (var i = 0; i < rows.length; i++) {
+                var row = rows[i];
+                var rateHtml = row.rate === null ? ''
+                    : '<span class="zt-ladder-rate">晋级率 ' + esc(row.rate)
+                        + '<i>' + esc(row.promoted) + '/' + esc(row.prevTotal) + '</i></span>';
+                html += '<div class="zt-ladder-row" data-zt-h="' + row.height + '">'
+                    + '<div class="zt-ladder-count"><b>' + row.height + '板</b>' + rateHtml + '</div>'
+                    + '<div class="zt-ladder-stocks">';
+                for (var j = 0; j < row.stocks.length; j++) {
+                    var s = row.stocks[j];
+                    var reason = reasonOn() ? stockReason(s) : '';
+                    html += '<span class="zt-ladder-stock' + (s.failed ? ' is-failed' : '') + '" title="'
+                        + esc(s.code) + '">' + esc(s.name || s.code)
+                        + (reason ? '<em class="zt-ladder-reason-text">（' + esc(reason) + '）</em>' : '')
+                        + (s.failed ? '<i class="zt-ladder-failed-tag">未晋级</i>' : '')
+                        + '</span>';
+                }
+                html += '</div></div>';
+            }
+            body.innerHTML = html;
+        }
+
+        /** 激活自建天梯：与其他自建面板互斥 → 显示面板 → 拉取数据 */
+        function activate() {
+            if (window.__ZT_CLS__ && window.__ZT_CLS__.deactivate) window.__ZT_CLS__.deactivate();
+            if (window.__ZT_TRACK__ && window.__ZT_TRACK__.hide) window.__ZT_TRACK__.hide();
+            state.active = true;
+            state.panel = ensurePanel();
+            if (!state.panel) return;
+            state.panel.style.display = 'block';
+            hideOriginal(true);
+            if (window.__ZT_CLS__ && window.__ZT_CLS__.markTab) window.__ZT_CLS__.markTab(7);
+            state.sig = '';
+            load(false);
+        }
+        function hide() {
+            if (state.routeMode) { deactivateRoute(); return; }
+            state.active = false;
+            if (state.panel) state.panel.style.display = 'none';
+            hideOriginal(false);
+        }
+
+        /** 顶层路由 /linkBoardLadder：接管 vendor 连板天梯页，显示自建页面 */
+        function activateRoute() {
+            if (state.active && state.routeMode) return;
+            if (window.__ZT_CLS__ && window.__ZT_CLS__.deactivate) window.__ZT_CLS__.deactivate();
+            if (window.__ZT_TRACK__ && window.__ZT_TRACK__.hide) window.__ZT_TRACK__.hide();
+            state.routeMode = true;
+            state.active = true;
+            state.panel = ensurePanel();
+            if (!state.panel) return;
+            if (state.panel.classList) state.panel.classList.add('zt-ladder-route-panel');
+            state.panel.style.display = 'block';
+            hideOriginal(false);
+            hideRouteOriginal(true);
+            state.sig = '';
+            load(false);
+        }
+
+        /** 离开 /linkBoardLadder：隐藏自建页并恢复 vendor 天梯 */
+        function deactivateRoute() {
+            if (!state.routeMode) return;
+            state.routeMode = false;
+            state.active = false;
+            hideRouteOriginal(false);
+            if (state.panel) state.panel.style.display = 'none';
+            state.panel = null;
+        }
+
+        /** MutationObserver 重建后维持激活态（路由切走面板会销毁，需重新创建） */
+        function sync() {
+            if (!state.active || state.routeMode) return;  // 顶层路由不在 MutationObserver 内重建，避免卡死
+            if (!state.panel || !document.contains(state.panel)) {
+                state.panel = ensurePanel();
+                state.sig = '';
+            }
+            if (state.panel) state.panel.style.display = 'block';
+            if (state.routeMode) hideRouteOriginal(true);
+            else hideOriginal(true);
+            render();
+        }
+
+        return {
+            activate: activate, hide: hide, sync: sync,
+            activateRoute: activateRoute, deactivateRoute: deactivateRoute,
+            isActive: function () { return state.active; },
+            setReason: setReason, setFailed: setFailed,
+            parseLadderResponse: parseLadderResponse, parseBoardGroupLadder: parseBoardGroupLadder,
+            boardHeightFromName: boardHeightFromName, buildRows: buildRows,
+            prevDate: prevDate, ladderUrl: ladderUrl,
+            diag: function () {
+                return { active: state.active, date: state.date, loading: state.loading,
+                    reason: reasonOn(), failed: failedOn(),
+                    today: cache.today.length, prev: cache.prev.length };
+            }
+        };
+    })();
+    window.__ZT_LADDER__ = ZtLadder;
+    window.__ZT_LADDER_DEBUG__ = {
+        parseLadderResponse: ZtLadder.parseLadderResponse,
+        parseBoardGroupLadder: ZtLadder.parseBoardGroupLadder,
+        boardHeightFromName: ZtLadder.boardHeightFromName,
+        buildRows: ZtLadder.buildRows,
+        prevDate: ZtLadder.prevDate,
+        ladderUrl: ZtLadder.ladderUrl,
+        diag: ZtLadder.diag
+    };
+
 })();
 
 /** ===== 列头 sticky top 动态适配（v141 提取共享，ZtClassify/ZtTrack 共用）=====
@@ -4737,7 +5238,7 @@ var ZtTrack = (function () {
                 + '<div class="zt-cls-main"></div></div>'
                 // v147：回顶按钮放 panel 级，absolute 钉在侧栏右上角，不随分类列表滚动
                 + '<div class="zt-track-backtop" title="回到分类列表顶部">↑ 顶部</div>';
-            var cls = box.querySelector('.zt-cls-panel');
+            var cls = box.querySelector('.zt-cls-panel:not(.zt-ladder-panel)');
             if (cls && cls.parentNode === box) box.insertBefore(panel, cls.nextSibling);
             else {
                 var tw = box.querySelector('.table-wrapper');
@@ -4763,6 +5264,7 @@ var ZtTrack = (function () {
     function show() {
         ensurePanel();
         if (window.__ZT_CLS__ && window.__ZT_CLS__.deactivate) window.__ZT_CLS__.deactivate();
+        if (window.__ZT_LADDER__ && window.__ZT_LADDER__.hide) window.__ZT_LADDER__.hide();
         active = true;
         panel.style.display = 'flex';
         // 隐藏原站列表（与涨停分类一致：表头+表体都藏，面板接管内容区）
@@ -4829,3 +5331,5 @@ var ZtTrack = (function () {
     };
 })();
 window.__ZT_TRACK__ = ZtTrack;
+
+

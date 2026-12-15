@@ -14,6 +14,9 @@
  * - 梯队角色色：龙头(金)>跟风(蓝)>首板(灰)>补涨候选(紫)
  * - 通用交互：.stock-table 表头点击排序（makeSortable）；勾选/下拉状态经 FupanData.getSetting/setSetting 持久化
  */
+// 布局常量唯一定义在 js/layout_constants.js，并通过 window.FP_LAYOUT 全局引用
+const FP_LAYOUT = (typeof window !== 'undefined' && window.FP_LAYOUT) ? window.FP_LAYOUT : {};
+
 const FupanRenderer = (function () {
 
     // 板型徽章class映射
@@ -284,10 +287,10 @@ const FupanRenderer = (function () {
      */
     function reasonText(s) {
         if (!s) return '';
-        if (typeof LatestZTReason !== 'undefined') {
-            return LatestZTReason.resolve(s.code, s.reasonType);
+        if (typeof LatestZTReason !== 'undefined' && typeof LatestZTReason.reasonOfStock === 'function') {
+            return LatestZTReason.reasonOfStock(s);
         }
-        return String(s.reasonType || '').trim();
+        return String(s.reasonType || s.reason_type || '').trim();
     }
 
     /**
@@ -1248,9 +1251,12 @@ const FupanRenderer = (function () {
             TableColSettings.apply(poolTable, {
                 // TODO51.2.6：列宽模型从 auto 改为 fixed，旧持久化的 auto 宽度会继续把名称列撑宽；
                 // 换 key 做一次性迁移，让用户从新的默认列宽开始调宽。
-                key: 'fp_pool_v2_' + pool,
-                // TODO51.2.7：分时预览列常驻，锁定以免列设置面板隐藏后固定列宽错位
-                lockKeys: pool === 'zt' ? ['名称', '分时预览'] : ['名称'],
+                // 列整合后换 key，避免旧持久化顺序/列宽残留代码/现价/板型列
+                key: 'fp_pool_v3_' + pool,
+                // 分时预览列常驻，锁定以免列设置面板隐藏后固定列宽错位
+                lockKeys: pool === 'zt' ? ['股票', '分时预览'] : ['股票'],
+                // 默认不显示行业列；用户可在列设置里显式勾选恢复
+                defaultHidden: ['行业'],
                 skipGearClasses: ['fp-pool-check-th']
             });
         }
@@ -1276,6 +1282,38 @@ const FupanRenderer = (function () {
 
     /** 批量选择表头单元格HTML（全选框，阻止冒泡避免触发表头排序） */
     const POOL_CHECK_TH = '<th class="fp-pool-check-th"><input type="checkbox" data-fp-check-all title="全选/全不选"></th>';
+
+    /**
+     * 股票单元格：名称与代码上下两行（列名“股票”），替代原名称+代码两列。
+     * @param {Object} s 池内股票
+     * @returns {string} td HTML
+     */
+    function poolStockTd(s) {
+        return `<td class="col-name fp-stock-cell">${stockLink(s.code, s.name)}<span class="fp-stock-code">${esc(s.code)}</span></td>`;
+    }
+
+    /**
+     * 涨幅单元格：涨跌幅为主、现价为小字副行，data-v 保持按涨跌幅排序。
+     * @param {Object} s 池内股票
+     * @returns {string} td HTML
+     */
+    function poolChangeTd(s) {
+        const price = s.price !== null && s.price !== undefined ? s.price.toFixed(2) : '--';
+        return `<td class="fp-change-cell ${FupanData.changeClass(s.change)}" data-v="${s.change ?? ''}">`
+            + `<span class="fp-change-main">${FupanData.formatChange(s.change)}%</span>`
+            + `<span class="fp-price-sub">现价 ${price}</span></td>`;
+    }
+
+    /**
+     * 连板单元格：连板数为主、板型为小字副行，替代原连板+板型两列。
+     * @param {Object} s 涨停池股票
+     * @returns {string} td HTML
+     */
+    function poolLbTd(s) {
+        return `<td class="fp-lb fp-lb-cell" data-v="${s.lbCount ?? ''}">`
+            + `<span class="fp-lb-main">${s.lbCount ?? 1}板</span>`
+            + `<span class="fp-lb-sub">${typeBadge(s.limitType)}</span></td>`;
+    }
 
     /**
      * 绑定池列表批量操作（TODO15.3：行复选框/全选/批量加自选/取消选择）
@@ -1453,11 +1491,9 @@ const FupanRenderer = (function () {
             <tr>
                 ${poolCheckTd(s)}
                 <td class="col-rank" data-v="${i + 1}">${i + 1}</td>
-                <td class="col-name">${stockLink(s.code, s.name)}</td>
-                <td class="col-code">${esc(s.code)}</td>
-                <td class="fp-preview-col" title="当日分时涨幅（同花顺 time_preview）">${sparkSvg(s.timePreview, 240, 56)}</td>
-                <td data-v="${s.price ?? ''}">${s.price !== null && s.price !== undefined ? s.price.toFixed(2) : '--'}</td>
-                <td class="${FupanData.changeClass(s.change)}" data-v="${s.change ?? ''}">${FupanData.formatChange(s.change)}%</td>
+                ${poolStockTd(s)}
+                <td class="fp-preview-col" title="当日分时涨幅（同花顺 time_preview）">${sparkSvg(s.timePreview, FP_LAYOUT.PREVIEW_W, FP_LAYOUT.PREVIEW_H)}</td>
+                ${poolChangeTd(s)}
                 <td data-v="${s.amount ?? ''}">${FupanData.formatAmount(s.amount)}</td>
                 <td data-v="${s.floatMV ?? ''}">${FupanData.formatAmount(s.floatMV)}</td>
                 <td data-v="${s.turnover ?? ''}">${s.turnover !== null && s.turnover !== undefined ? s.turnover.toFixed(2) + '%' : '--'}</td>
@@ -1467,9 +1503,8 @@ const FupanRenderer = (function () {
                 <td data-v="${sealSecs(s.lastSealTime) === Infinity ? '' : sealSecs(s.lastSealTime)}">${esc(s.lastSealTime || '--')}</td>
                 <td data-v="${s.openCount ?? ''}">${s.openCount ?? 0}</td>
                 <td data-v="${s.sealRateYear ?? ''}" title="同花顺近一年涨停封板率">${FupanData.formatRate(s.sealRateYear)}</td>
-                <td class="fp-lb" data-v="${s.lbCount ?? ''}">${s.lbCount ?? 1}板</td>
+                ${poolLbTd(s)}
                 <td>${esc(s.stats || '--')}</td>
-                <td>${typeBadge(s.limitType)}</td>
                 <td class="fp-reason-cell" data-fp-detail-reason="${esc(s.code)}" data-fp-detail-name="${esc(s.name)}" data-fp-detail-type="${esc(reasonText(s))}" title="点击显示涨停原因详情">${esc(reasonText(s) || '详情')}</td>
                 <td data-v="${s.lhb && s.lhb.onList ? (s.lhb.netBuy || 0) : ''}"
                     title="${s.lhb && s.lhb.onList ? esc(s.lhb.interp || s.lhb.reason || '') : ''}">${lhbCell(s.lhb, s.code)}</td>
@@ -1480,14 +1515,14 @@ const FupanRenderer = (function () {
                 <table class="stock-table fp-pool-table fp-pool-zt">
                     <thead><tr>
                         ${POOL_CHECK_TH}
-                        <th>#</th><th>名称</th><th>代码</th>
+                        <th>#</th><th>股票</th>
                         <th class="fp-preview-col" title="当日分时涨幅（同花顺 time_preview）">分时预览</th>
-                        <th>现价</th><th>涨跌幅%</th><th>成交额</th><th>流通市值</th>
+                        <th title="涨跌幅为主，现价以小字副行显示">涨幅</th><th>成交额</th><th>流通市值</th>
                         <th>换手%</th><th>封单额</th><th title="封单额/成交额，越大封板越坚决">封成比</th>
                         <th>首次封板</th><th>最后封板</th><th>开板</th>
                         <th title="同花顺接口 9003：近一年涨停封板率">封板率</th>
-                        <th>连板</th><th>几天几板</th><th>板型</th>
-                        <th title="同花顺 reason_type，点击查看 reason_info 详情">涨停原因</th>
+                        <th title="连板数为主，板型以小字副行显示">连板</th><th>几天几板</th>
+                        <th class="fp-reason-th" title="同花顺 reason_type，点击查看 reason_info 详情">涨停原因</th>
                         <th title="龙虎榜净买额（亿元），hover显示席位解读">龙虎榜</th><th>行业</th>
                     </tr></thead>
                     <tbody>${rows}</tbody>
@@ -1506,10 +1541,8 @@ const FupanRenderer = (function () {
             <tr>
                 ${poolCheckTd(s)}
                 <td class="col-rank" data-v="${i + 1}">${i + 1}</td>
-                <td class="col-name">${stockLink(s.code, s.name)}</td>
-                <td class="col-code">${esc(s.code)}</td>
-                <td data-v="${s.price ?? ''}">${s.price !== null && s.price !== undefined ? s.price.toFixed(2) : '--'}</td>
-                <td class="${FupanData.changeClass(s.change)}" data-v="${s.change ?? ''}">${FupanData.formatChange(s.change)}%</td>
+                ${poolStockTd(s)}
+                ${poolChangeTd(s)}
                 <td data-v="${s.amount ?? ''}">${FupanData.formatAmount(s.amount)}</td>
                 <td data-v="${s.turnover ?? ''}">${s.turnover !== null && s.turnover !== undefined ? s.turnover.toFixed(2) + '%' : '--'}</td>
                 <td class="change-down" data-v="${s.sealFund ?? ''}">${FupanData.formatAmount(s.sealFund)}</td>
@@ -1522,7 +1555,8 @@ const FupanRenderer = (function () {
                 <table class="stock-table fp-pool-table fp-pool-dt">
                     <thead><tr>
                         ${POOL_CHECK_TH}
-                        <th>#</th><th>名称</th><th>代码</th><th>现价</th><th>跌跌幅%</th><th>成交额</th>
+                        <th>#</th><th>股票</th>
+                        <th title="涨跌幅为主，现价以小字副行显示">涨幅</th><th>成交额</th>
                         <th>换手%</th><th>封单额</th><th>最后封板</th><th>连续跌停</th><th>行业</th>
                     </tr></thead>
                     <tbody>${rows}</tbody>
@@ -1545,10 +1579,8 @@ const FupanRenderer = (function () {
             <tr>
                 ${poolCheckTd(s)}
                 <td class="col-rank" data-v="${i + 1}">${i + 1}</td>
-                <td class="col-name">${stockLink(s.code, s.name)}</td>
-                <td class="col-code">${esc(s.code)}</td>
-                <td data-v="${s.price ?? ''}">${s.price !== null && s.price !== undefined ? s.price.toFixed(2) : '--'}</td>
-                <td class="${FupanData.changeClass(s.change)}" data-v="${s.change ?? ''}">${FupanData.formatChange(s.change)}%</td>
+                ${poolStockTd(s)}
+                ${poolChangeTd(s)}
                 <td data-v="${s.limitPrice ?? ''}">${s.limitPrice !== null && s.limitPrice !== undefined ? s.limitPrice.toFixed(2) : '--'}</td>
                 <td class="${FupanData.changeClass(gapPct)}" data-v="${gapPct ?? ''}">${FupanData.formatChange(gapPct)}%</td>
                 <td data-v="${s.amount ?? ''}">${FupanData.formatAmount(s.amount)}</td>
@@ -1563,7 +1595,8 @@ const FupanRenderer = (function () {
                 <table class="stock-table fp-pool-table fp-pool-zb">
                     <thead><tr>
                         ${POOL_CHECK_TH}
-                        <th>#</th><th>名称</th><th>代码</th><th>现价</th><th>涨跌幅%</th><th>涨停价</th><th>距涨停%</th>
+                        <th>#</th><th>股票</th>
+                        <th title="涨跌幅为主，现价以小字副行显示">涨幅</th><th>涨停价</th><th>距涨停%</th>
                         <th>成交额</th><th>换手%</th><th>首次封板</th><th>炸板次数</th><th>行业</th>
                     </tr></thead>
                     <tbody>${rows}</tbody>
@@ -1658,9 +1691,10 @@ const FupanRenderer = (function () {
      * @returns {string} chip HTML
      */
     function ladderChip(s, roleOn, typeOn, isFailed, changeByCode) {
-        // tip：尾封时间（TODO15.1由首封改为最后封板时间）+封单，末尾追加成交额/实际换手率
+        // tip：涨停原因替代行业提示（TODO91），其余保留尾封时间/封单/成交额/实际换手率
         const turnoverTxt = s.turnover !== null && s.turnover !== undefined ? s.turnover.toFixed(2) + '%' : '--';
-        const title = `${s.name} ${s.industry || ''} 尾封${s.lastSealTime || '--'} 封单${FupanData.formatAmount(s.sealFund)} 成交${FupanData.formatAmount(s.amount)} 换手${turnoverTxt}${isFailed ? '（昨日涨停今日未晋级）' : ''}`;
+        const reason = reasonText(s);
+        const title = `${s.name} ${reason ? '原因' + reason + ' ' : ''}尾封${s.lastSealTime || '--'} 封单${FupanData.formatAmount(s.sealFund)} 成交${FupanData.formatAmount(s.amount)} 换手${turnoverTxt}${isFailed ? '（昨日涨停今日未晋级）' : ''}`;
         const l1 = `<span class="fp-chip-l1"><b class="fp-chip-name">${stockLink(s.code, s.name)}</b><i class="fp-chip-stats">${esc(s.stats || '')}</i></span>`;
         let l2 = '';
         if (isFailed) {
