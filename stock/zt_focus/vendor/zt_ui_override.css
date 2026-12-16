@@ -1949,6 +1949,11 @@ body:has(.limtupStrength-wrapper) .zt-cls-panel {
     margin-bottom: .2rem;
     overflow: hidden;
 }
+/* 离开天梯路由时必须真正隐藏面板：!important 的 display:block 会覆盖内联 style.display=none，
+   因此用 hidden 属性 + 同等 !important 规则兜底，避免切回涨停强度后底部残留天梯列表 */
+.zt-ladder-panel[hidden] {
+    display: none !important;
+}
 .zt-ladder-toolbar {
     display: flex;
     align-items: center;

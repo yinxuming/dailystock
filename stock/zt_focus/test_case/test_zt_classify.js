@@ -790,8 +790,20 @@ assert('v183 连板天梯切日重拉：日期条通知 + 轮询兜底 + loading
     && CODE.indexOf('var date = dateOverride || currentDate();') >= 0
     && CODE.indexOf('window.__ZT_LADDER__.onDateChange(compact);') >= 0
     && CODE.indexOf('onDateChange: onDateChange,') >= 0);
-assert('v183 适配器版本已升级到 183',
-    fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=183') >= 0);
+assert('v183 适配器版本已升级（当前 184）',
+    /zt_proxy_adapter\.js\?v=(18[3-9]|19\d)/
+        .test(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')));
+
+// ---------- v184 切回涨停强度不残留天梯面板 ----------
+assert('v184 离开天梯路由时用 hidden 属性真正隐藏面板（覆盖 display:block!important）',
+    CODE.indexOf('state.panel.hidden = true;') >= 0
+    && CODE.indexOf("classList.remove('zt-ladder-route-panel')") >= 0
+    && CODE.indexOf('state.panel.hidden = false;') >= 0
+    && CSS.indexOf('.zt-ladder-panel[hidden]') >= 0
+    && /\.zt-ladder-panel\[hidden\]\s*\{\s*display:\s*none\s*!important/.test(CSS)
+    && CODE.indexOf('zt_ui_override.css?v=108') >= 0);
+assert('v184 适配器版本已升级到 184',
+    fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=184') >= 0);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

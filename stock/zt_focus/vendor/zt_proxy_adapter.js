@@ -3960,7 +3960,7 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=107';  // TODO90：同板数同背景 + 单元格左对齐
+        link.href = 'vendor/zt_ui_override.css?v=108';  // v184：面板 hidden 兜底隐藏，切回涨停强度不残留
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -4544,6 +4544,7 @@
             state.active = true;
             state.panel = ensurePanel();
             if (!state.panel) return;
+            state.panel.hidden = false;
             state.panel.style.display = 'block';
             hideOriginal(true);
             state.sig = '';
@@ -4552,7 +4553,7 @@
         function hide() {
             if (state.routeMode) { deactivateRoute(); return; }
             state.active = false;
-            if (state.panel) state.panel.style.display = 'none';
+            if (state.panel) { state.panel.hidden = true; state.panel.style.display = 'none'; }
             hideOriginal(false);
         }
 
@@ -4566,6 +4567,7 @@
             state.panel = ensurePanel();
             if (!state.panel) return;
             if (state.panel.classList) state.panel.classList.add('zt-ladder-route-panel');
+            state.panel.hidden = false;
             state.panel.style.display = 'block';
             hideOriginal(false);
             hideRouteOriginal(true);
@@ -4573,13 +4575,18 @@
             load(false);
         }
 
-        /** 离开 /linkBoardLadder：隐藏自建页并恢复 vendor 天梯 */
+        /** 离开 /linkBoardLadder：真正隐藏自建页并恢复 vendor 天梯。
+         *  CSS 的 display:block!important 会让内联 display:none 失效，必须同时置 hidden 属性。 */
         function deactivateRoute() {
             if (!state.routeMode) return;
             state.routeMode = false;
             state.active = false;
             hideRouteOriginal(false);
-            if (state.panel) state.panel.style.display = 'none';
+            if (state.panel) {
+                state.panel.hidden = true;
+                state.panel.style.display = 'none';
+                if (state.panel.classList) state.panel.classList.remove('zt-ladder-route-panel');
+            }
             state.panel = null;
         }
 
@@ -4590,7 +4597,7 @@
                 state.panel = ensurePanel();
                 state.sig = '';
             }
-            if (state.panel) state.panel.style.display = 'block';
+            if (state.panel) { state.panel.hidden = false; state.panel.style.display = 'block'; }
             if (state.routeMode) hideRouteOriginal(true);
             else hideOriginal(true);
             render();
