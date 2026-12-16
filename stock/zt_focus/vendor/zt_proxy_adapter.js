@@ -3984,7 +3984,7 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=111';  // TODO92：昨日热点面板 PC/移动端样式（v111 列均分撑满/涨幅字号与间距）
+        link.href = 'vendor/zt_ui_override.css?v=113';  // TODO92：昨日热点面板 PC/移动端样式（v113 表格底部留白20px）
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -4976,22 +4976,40 @@
                 }
                 h += row + '</div>';
             }
-            // 题材 ≤10 时列可收缩均分撑满表格（不出现横向滚动条）；>10 时保留 2.2rem 最小列宽，允许横向滚动。
+            // 题材 ≤10 时列可收缩均分撑满表格（不出现横向滚动条）；>10 时保留 2.8rem 最小列宽，
+            // 单元格溢出 100% 宽的行容器触发横向滚动（行本身不再按 min-content 撑开，避免首板行错位）。
             // 仅值变化时才写 style，避免 MutationObserver 观察到无谓的样式变更。
-            var cellMin = themes.length <= 10 ? '0' : '2.2rem';
+            var cellMin = themes.length <= 10 ? '0' : '2.8rem';
             if (pc.style.getPropertyValue('--zt-hot-cell-min') !== cellMin) {
                 pc.style.setProperty('--zt-hot-cell-min', cellMin);
             }
             pc.innerHTML = h;
 
-            // 移动端：题材块（左侧题材名+家数，右侧股票网格带板数标签）
+            // 移动端：题材块（左侧题材名+家数），右侧按板数分组——同板数三列网格可换行、
+            // 不同板数各占一行区域，板数标签只在行首显示一次（股票本身不再带板数标签）。
             var m = '';
             for (var g = 0; g < themes.length; g++) {
                 var th = themes[g];
+                var boardMapM = Object.create(null);
+                var boardOrder = [];
+                for (var k = 0; k < th.stocks.length; k++) {
+                    var bnM = th.stocks[k].boardNum || 0;
+                    if (!boardMapM[bnM]) { boardMapM[bnM] = []; boardOrder.push(bnM); }
+                    boardMapM[bnM].push(th.stocks[k]);
+                }
+                // 板数降序（板数越高越靠前），与 PC 表格一致
+                boardOrder.sort(function (x, y) { return y - x; });
                 m += '<div class="zt-hot-theme-block"><div class="zt-hot-theme-label"><b>'
                     + hotEsc(th.name) + '</b><span>共 ' + th.stocks.length + ' 只</span></div>'
                     + '<div class="zt-hot-theme-stocks">';
-                for (var k = 0; k < th.stocks.length; k++) m += stockHtml(th.stocks[k], true);
+                for (var q = 0; q < boardOrder.length; q++) {
+                    var bnRow = boardOrder[q];
+                    var grp = boardMapM[bnRow];
+                    m += '<div class="zt-hot-board-group"><div class="zt-hot-board-label">'
+                        + boardLabel(bnRow) + '</div><div class="zt-hot-board-stocks">';
+                    for (var w = 0; w < grp.length; w++) m += stockHtml(grp[w], false);
+                    m += '</div></div>';
+                }
                 m += '</div></div>';
             }
             mb.innerHTML = m;

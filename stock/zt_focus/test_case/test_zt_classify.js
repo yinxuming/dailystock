@@ -209,7 +209,9 @@ assert('涨停强度页恢复原站外层滚动，不锁进表格',
     && CSS.indexOf('height: 100vh !important;') < 0
     && CSS.indexOf('body:has(.limtupStrength-wrapper) .stcokList-box > .table-wrapper') >= 0
     && CSS.indexOf('body:has(.limtupStrength-wrapper) .zt-cls-panel') >= 0
-    && CSS.indexOf('margin-bottom: .2rem !important;') >= 0);
+    && CSS.indexOf('body:has(.limtupStrength-wrapper) .zt-hot-panel') >= 0
+    && CSS.indexOf('margin-bottom: 20px !important;') >= 0
+    && /\.zt-cls-main\s*\{[\s\S]*?padding-bottom:\s*20px\s*!important/.test(CSS));
 assert('涨停聚焦页整体底部预留 20px',
     CSS.indexOf('.entance-box {') >= 0
     && CSS.indexOf('padding-bottom: 20px !important;') >= 0);
@@ -873,8 +875,8 @@ assert('TODO92 昨日热点面板 PC/移动端样式 + hidden 兜底 + 版本升
     && CSS.indexOf('.zt-hot-scroll') >= 0
     && CSS.indexOf('.zt-hot-theme-stocks') >= 0
     && /@media \(max-width: 768px\)[\s\S]*\.zt-hot-mobile\s*\{\s*display:\s*block/.test(CSS)
-    && CODE.indexOf('zt_ui_override.css?v=111') >= 0
-    && fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=187') >= 0);
+    && CODE.indexOf('zt_ui_override.css?v=113') >= 0
+    && fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=190') >= 0);
 
 // 2026-12-16 用户反馈昨日热点展示细节修复回归
 assert('昨日热点：股票名按涨幅阈值染色（>6% 红 / <-6% 绿）并写入名称类名',
@@ -904,13 +906,21 @@ assert('昨日热点 CSS：原因省略号 + hover/focus 展开 + 涨跌色 + �
     && CSS.indexOf('.zt-hot-stock .hot-name.hot-name-down') >= 0
     && /\.zt-hot-stock\s*\{[\s\S]*?font-size:\s*\.26rem/.test(CSS)
     && /\.zt-hot-rise\s*\{[\s\S]*?font-size:\s*\.24rem/.test(CSS)
-    && /\.zt-hot-row\s*\{[\s\S]*?width:\s*100%[\s\S]*?min-width:\s*min-content/.test(CSS)
+    && /\.zt-hot-row\s*\{[\s\S]*?width:\s*100%[\s\S]*?min-width:\s*0/.test(CSS)
     && /\.zt-hot-cell\s*\{[\s\S]*?flex:\s*1 1 0[\s\S]*?var\(--zt-hot-cell-min/.test(CSS)
     && /\.zt-hot-cell\.zt-hot-label\s*\{[\s\S]*?flex:\s*0 0 1\.2rem/.test(CSS));
 
 assert('昨日热点：题材 ≤10 列均分撑满不滚动、>10 才保留最小列宽允许横向滚动',
     CODE.indexOf("'--zt-hot-cell-min'") >= 0
-    && CODE.indexOf("themes.length <= 10 ? '0' : '2.2rem'") >= 0);
+    && CODE.indexOf("themes.length <= 10 ? '0' : '2.8rem'") >= 0
+    && CSS.indexOf('min-width: min-content') < 0);
+
+assert('昨日热点：移动端按板数分组（标签行首一次）+ 吸顶间距 5px',
+    CODE.indexOf('zt-hot-board-group') >= 0
+    && CODE.indexOf('zt-hot-board-label') >= 0
+    && CODE.indexOf('stockHtml(grp[w], false)') >= 0
+    && CODE.indexOf('boardOrder.sort(function (x, y) { return y - x; })') >= 0
+    && /\.sapce-margin\.basic-global-bgColor\s*\{[\s\S]*?margin:\s*5px 0\s*!important/.test(CSS));
 
 assert('昨日热点：股票名与涨幅之间插入一个空格、涨幅字号调大一号',
     CODE.indexOf("'\">&nbsp;' + hotEsc(rise.text)") >= 0);

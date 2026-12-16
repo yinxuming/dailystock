@@ -1102,6 +1102,8 @@ body.zt-fenshi-open .zt-mini-strip {
     max-height: calc(100vh - var(--zt-sticky-top, 95px) - 1.5rem);
     -webkit-overflow-scrolling: touch;
     padding: 0 .16rem;
+    /* 内部滚动容器滚到底时最后一行会贴住容器底部，补 20px 留白避免展示不全 */
+    padding-bottom: 20px !important;
 }
 
 .zt-cls-mainhead {
@@ -1931,10 +1933,12 @@ button.basic-text-jump-blue,
     border-bottom-color: rgba(187, 247, 208, .32) !important;
 }
 
-/* 涨停强度页恢复原站外层滚动；仅保留列表底部 10px 间距，不再把滚动锁进表格内层 */
+/* 涨停强度页恢复原站外层滚动；所有 tab 表格底部统一留 20px，避免最后一行贴底展示不全。
+   覆盖涨停池/冲刺/连板/炸板/跌停(.table-wrapper)、涨停分类/追踪(.zt-cls-panel)、昨日热点(.zt-hot-panel) */
 body:has(.limtupStrength-wrapper) .stcokList-box > .table-wrapper,
-body:has(.limtupStrength-wrapper) .zt-cls-panel {
-    margin-bottom: .2rem !important;
+body:has(.limtupStrength-wrapper) .zt-cls-panel,
+body:has(.limtupStrength-wrapper) .zt-hot-panel {
+    margin-bottom: 20px !important;
 }
 
 /* 涨停聚焦页整体底部预留 20px，避免最后一个列表/卡片贴到视口底 */
@@ -2162,14 +2166,15 @@ body.zt-ladder-route-active .zt-ladder-route-panel {
     -webkit-overflow-scrolling: touch;
 }
 /* 每张行同题材列严格对齐，且题材少时均分撑满整个表格：
-   行宽=100% 容器宽，单元格 flex:1 1 0 均分剩余空间；题材 ≤10 时 JS 把 --zt-hot-cell-min 置 0，
-   列可自由收缩、不出现横向滚动条；题材 >10 时保留 2.2rem 最小列宽，超宽才出现横向滚动条。
-   行 min-width:min-content 保证内容放不下时撑开行宽触发滚动，而不是强行挤压单元格。
+   行宽固定 100% 容器宽，单元格 flex:1 1 0 均分剩余空间；题材 ≤10 时 JS 把 --zt-hot-cell-min 置 0，
+   列可自由收缩、不出现横向滚动条；题材 >10 时保留最小列宽，单元格溢出触发横向滚动条。
+   注意：行不能用 min-width:min-content——首板行股票/原因文本最多，min-content 最大，会把首板行
+   单独撑宽（实测 1457px vs 其他行 1060px），造成首板列与其他行错位且过早出现滚动条。
    单元格 hover/focus-within 时放开 overflow，供超长原因展开完整文本（title 亦提供 hover 全文）。 */
 .zt-hot-row {
     display: flex;
     width: 100%;
-    min-width: min-content;
+    min-width: 0;
     border-bottom: 1px solid var(--zt-line-cell);
 }
 .zt-hot-row:nth-child(even) {
@@ -2290,7 +2295,7 @@ body.zt-ladder-route-active .zt-ladder-route-panel {
     color: #94a3b8;
     text-align: center;
 }
-/* 移动端：PC 表格隐藏，题材块纵向堆叠，股票三列网格带板数标签 */
+/* 移动端：PC 表格隐藏，题材块纵向堆叠；题材内按板数分行，同板数三列网格可换行 */
 .zt-hot-mobile { display: none; }
 @media (max-width: 768px) {
     .zt-hot-scroll { display: none; }
@@ -2311,17 +2316,43 @@ body.zt-ladder-route-active .zt-ladder-route-panel {
     }
     .zt-hot-theme-label b { display: block; }
     .zt-hot-theme-label span { display: block; font-size: .18rem; color: #94a3b8; }
+    /* 题材右侧按板数分组：不同板数各占一行区域，行首显示一次板数标签（股票不再逐个带标签） */
     .zt-hot-theme-stocks {
         flex: 1;
+        min-width: 0;
+    }
+    .zt-hot-board-group {
+        padding: .08rem 0;
+        border-bottom: 1px solid var(--zt-line-cell);
+    }
+    .zt-hot-board-group:last-child {
+        border-bottom: 0;
+    }
+    .zt-hot-board-label {
+        display: inline-block;
+        margin: 0 0 .04rem .08rem;
+        padding: 0 .06rem;
+        border-radius: .04rem;
+        background: rgba(251, 191, 36, .18);
+        color: #fbbf24;
+        font-size: .18rem;
+        line-height: 1.5;
+    }
+    .zt-hot-board-stocks {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
         align-content: start;
     }
-    .zt-hot-theme-stocks .zt-hot-stock {
+    .zt-hot-board-stocks .zt-hot-stock {
         padding: .12rem .08rem;
         border-right: 1px solid var(--zt-line-cell);
         border-bottom: 1px solid var(--zt-line-cell);
         font-size: .26rem;   /* 与 PC 同步增大一号 */
     }
-    .zt-hot-theme-stocks .zt-hot-stock:nth-child(3n) { border-right: 0; }
+    .zt-hot-board-stocks .zt-hot-stock:nth-child(3n) { border-right: 0; }
+}
+
+/* tab 吸顶时上方间距：原站 .sapce-margin（拼写如此）默认 margin:12px 0，压缩到 5px */
+.sapce-margin.basic-global-bgColor {
+    margin: 5px 0 !important;
 }
