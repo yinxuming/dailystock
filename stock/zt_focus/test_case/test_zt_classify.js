@@ -239,28 +239,30 @@ assert('涨停池内层滚动触底转发给原站分页',
     && CODE.indexOf('bindOriginalTableScroll();') >= 0
     && CODE.indexOf('document.dispatchEvent(evt)') >= 0);
 // TODO85/v139：自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池；连板天梯只在顶部导航
-assert('自建池 tab 不含连板天梯（真正在顶部 /linkBoardLadder 路由）',
-    CODE.indexOf("var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池'];") >= 0
+assert('自建池 tab 不含连板天梯、涨停池后新增昨日热点（真正在顶部 /linkBoardLadder 路由）',
+    CODE.indexOf("var TAB_LABELS = ['涨停池', '昨日热点', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池'];") >= 0
     && CODE.indexOf("var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];") >= 0
-    && CODE.indexOf('var vIdx = idx > 2 ? idx - 1 : idx;') >= 0
+    && CODE.indexOf('var vIdx = idx > 3 ? idx - 2 : idx;') >= 0
+    && CODE.indexOf('var vIdx = activeIdx > 3 ? activeIdx - 2 : activeIdx;') >= 0
     && CODE.indexOf('连板天梯不放进池内 tab 栏') >= 0
     && CODE.indexOf('if (idx === 7)') < 0
     && CODE.indexOf('markTab(7)') < 0);
-assert('点击涨停分类走新下标 1', CODE.indexOf('if (idx === 1) { activate(); return; }') >= 0);
+assert('点击涨停分类走新下标 2', CODE.indexOf('if (idx === 2) { activate(); return; }') >= 0);
 // TODO81：路由切换不再清 state.active（手机端重渲染会把激活中的分类退回涨停池）；
 // v139：默认进入涨停池守卫需同时尊重追踪激活态
 assert('进入涨停强度默认选中涨停池（追踪/天梯激活时不抢回）',
     /markTab\(0\);\s*switchOriginalTab\(0\);\s*\}, 120\);/.test(CODE)
     && CODE.indexOf('bar.__ztRestored = false;') >= 0
-    && CODE.indexOf('(window.__ZT_LADDER__ && window.__ZT_LADDER__.isActive())) return;') >= 0);
+    && CODE.indexOf('(window.__ZT_LADDER__ && window.__ZT_LADDER__.isActive())') >= 0
+    && CODE.indexOf('(window.__ZT_HOT__ && window.__ZT_HOT__.isActive())) return;') >= 0);
 
 // ---------- v139 涨停追踪四项反馈回归 ----------
-assert('点击追踪走 idx=2 分支且与分类互斥（先 deactivate 再 toggle）',
-    CODE.indexOf('if (idx === 2) {') >= 0
+assert('点击追踪走 idx=3 分支且与分类互斥（先 deactivate 再 toggle）',
+    CODE.indexOf('if (idx === 3) {') >= 0
     && CODE.indexOf('window.__ZT_TRACK__.toggle();') >= 0
-    && CODE.indexOf('if (idx === 1) { activate(); return; }') >= 0);
-assert('追踪激活时 ensureTab 保持追踪高亮（markTab(2)）',
-    /} else if \(trackActive\) \{\s*\/\/ TODO85：追踪激活时保持追踪高亮（bar 重建后不丢）\s*markTab\(2\);/.test(CODE));
+    && CODE.indexOf('if (idx === 2) { activate(); return; }') >= 0);
+assert('追踪激活时 ensureTab 保持追踪高亮（markTab(3)）',
+    /} else if \(trackActive\) \{\s*\/\/ TODO85：追踪激活时保持追踪高亮（bar 重建后不丢）\s*markTab\(3\);/.test(CODE));
 assert('追踪分类按+号拆分原因且空归其他',
     CODE.indexOf("reason.split('+').map(function (s) { return String(s || '').trim(); })") >= 0);
 assert('追踪表头/行完全复用分类样式类（zt-cls-row/zt-cls-nav/zt-cls-head-row）',
@@ -305,13 +307,13 @@ assert('移动端建议下拉脱离窄搜索框宽度（v146 fixed 定位 + 固�
 
 // ---------- v143 追踪态点其他 tab 无响应回归（v130 分类态同类问题） ----------
 assert('短路守卫扩展到追踪态（!trackActive，v130 !state.active 同源）',
-    /if \(idx > 2 && !state\.active && !trackActive\s*&& refreshPoolTabIfCurrent\(TAB_VALUES\[vIdx\]\)\) return;/.test(CODE));
+    /if \(idx > 3 && !state\.active && !trackActive\s*&& refreshPoolTabIfCurrent\(TAB_VALUES\[vIdx\]\)\) return;/.test(CODE));
 assert('离开追踪前先记录激活态，池 tab 分支 hide 恢复原表（activate 内已互斥）',
     CODE.indexOf('var trackActive = window.__ZT_TRACK__ && window.__ZT_TRACK__.isActive();') >= 0
     && CODE.indexOf('var trackActive') < CODE.indexOf('refreshPoolTabIfCurrent(TAB_VALUES[vIdx])')
     && /if \(trackActive\) window\.__ZT_TRACK__\.hide\(\);\s*deactivate\(\);/.test(CODE));
-assert('原站池下标→自建 tab 高亮索引偏移（v139 插入追踪 tab 遗留修复）',
-    (CODE.match(/markTab\(idx > 0 \? idx \+ 1 : 0\);/g) || []).length === 2);
+assert('原站池下标→自建 tab 高亮索引偏移（TODO92 插入热点 tab 后移两位）',
+    (CODE.match(/markTab\(idx > 0 \? idx \+ 2 : 0\);/g) || []).length === 2);
 
 // ---------- v144 分类多时左右滚动互串回归 ----------
 assert('PC 左侧分类列 sticky 限高独立纵滚（复用 --zt-sticky-top）',
@@ -568,11 +570,11 @@ assert('v169 炸板池 11 列基线顺序正确（最新列必须存在，避免
     CODE.indexOf("open_limit_pool: ['199112', '10', '9001', '330323', '330324', '9002', '48', '1968584', '19', '3475914', '9003']") >= 0);
 
 // ---------- v170 tab 索引映射修复：冲刺涨停/炸板池池类型误判 ----------
-assert('v170 三处同步函数统一走 activePoolFromTab（无残留 TAB_VALUES[activeIdx]）',
+assert('v170/TODO92 三处同步函数统一走 activePoolFromTab（无残留 TAB_VALUES[activeIdx]）',
     CODE.indexOf('function activePoolFromTab() {') >= 0
     && (CODE.match(/var pool = activePoolFromTab\(\);/g) || []).length === 3
     && CODE.indexOf('TAB_VALUES[activeIdx]') < 0
-    && CODE.indexOf('var vIdx = activeIdx > 2 ? activeIdx - 1 : activeIdx;') >= 0);
+    && CODE.indexOf('var vIdx = activeIdx > 3 ? activeIdx - 2 : activeIdx;') >= 0);
 // 用桩 DOM 真实执行映射函数，验证各自建 tab 下标→原站池类型，避免只做字符串匹配
 (function () {
     const m = CODE.match(/function activePoolFromTab\(\) \{[\s\S]*?\n    \}/);
@@ -590,15 +592,16 @@ assert('v170 三处同步函数统一走 activePoolFromTab（无残留 TAB_VALUE
     vm.createContext(sandbox);
     vm.runInContext(m[0] + '\nthis.__fn = activePoolFromTab;', sandbox);
     const expect = {
-        0: 'limit_up_pool', 3: 'limit_up', 4: 'continuous_limit_pool',
-        5: 'open_limit_pool', 6: 'lower_limit_pool'
+        0: 'limit_up_pool', 4: 'limit_up', 5: 'continuous_limit_pool',
+        6: 'open_limit_pool', 7: 'lower_limit_pool',
+        1: '', 2: '', 3: ''   // 昨日热点/涨停分类/涨停追踪为自建项，无原站池类型
     };
     let ok = true;
     Object.keys(expect).forEach(function (k) {
         curIdx = Number(k);
         if (sandbox.__fn() !== expect[k]) ok = false;
     });
-    assert('v170 映射：冲刺涨停(3)→limit_up、连板池(4)→continuous_limit_pool、炸板池(5)→open_limit_pool、跌停池(6)→lower_limit_pool', ok);
+    assert('v170/TODO92 映射：热点(1)/分类(2)/追踪(3)→空、冲刺(4)→limit_up、连板(5)→continuous_limit_pool、炸板(6)→open_limit_pool、跌停(7)→lower_limit_pool', ok);
 })();
 
 // ---------- v171 涨停分类/追踪面板 DOM 串台修复 ----------
@@ -801,9 +804,116 @@ assert('v184 离开天梯路由时用 hidden 属性真正隐藏面板（覆盖 d
     && CODE.indexOf('state.panel.hidden = false;') >= 0
     && CSS.indexOf('.zt-ladder-panel[hidden]') >= 0
     && /\.zt-ladder-panel\[hidden\]\s*\{\s*display:\s*none\s*!important/.test(CSS)
-    && CODE.indexOf('zt_ui_override.css?v=108') >= 0);
-assert('v184 适配器版本已升级到 184',
-    fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=184') >= 0);
+    && /zt_ui_override\.css\?v=(10[8-9]|1[1-9]\d)/.test(CODE));
+assert('v184 适配器版本已升级（当前 185）',
+    /zt_proxy_adapter\.js\?v=(18[4-9]|19\d)/
+        .test(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')));
+
+// ---------- TODO92 昨日热点 ----------
+assert('TODO92 昨日热点模块/面板/工具栏/互斥/刷新/切日均已接入',
+    CODE.indexOf('var ZtYesterdayHot = (function () {') >= 0
+    && CODE.indexOf('window.__ZT_HOT__ = ZtYesterdayHot;') >= 0
+    && CODE.indexOf('ZtYesterdayHot.sync();') >= 0
+    && CODE.indexOf('window.__ZT_HOT__.onDateChange(compact);') >= 0
+    && CODE.indexOf('if (window.__ZT_HOT__ && window.__ZT_HOT__.hide) window.__ZT_HOT__.hide();') >= 0
+    && /if \(idx === 1\) \{\s*if \(window\.__ZT_HOT__ && window\.__ZT_HOT__\.activate\) window\.__ZT_HOT__\.activate\(\);/.test(CODE)
+    && CODE.indexOf("return ZtLadder.getJson(classifyUrl(prev) + '&_=' + Date.now())") >= 0
+    && CODE.indexOf('if (Date.now() - state.lastFetchAt < sec * 1000) return;') >= 0);
+assert('TODO92 昨日热点纯函数调试入口暴露',
+    !!ctx.__ZT_HOT_DEBUG__
+    && typeof ctx.__ZT_HOT_DEBUG__.parseHotBoardGroup === 'function'
+    && typeof ctx.__ZT_HOT_DEBUG__.sortHotThemes === 'function'
+    && typeof ctx.__ZT_HOT_DEBUG__.hotBoardNum === 'function'
+    && typeof ctx.__ZT_HOT_DEBUG__.hotMaxBoard === 'function');
+const HOT = ctx.__ZT_HOT_DEBUG__;
+assert('TODO92 板数兜底解析：首板/一板=1、二板=2、五板=5',
+    HOT.hotBoardNum({ board_num: 3, board_name: '二板' }) === 3
+    && HOT.hotBoardNum({ board_name: '首板' }) === 1
+    && HOT.hotBoardNum({ board_name: '一板' }) === 1
+    && HOT.hotBoardNum({ board_name: '二板' }) === 2
+    && HOT.hotBoardNum({ board_name: '五板' }) === 5);
+const hotParsed = HOT.parseHotBoardGroup({
+    status_code: 0,
+    data: { tab_list: [{
+        tab_name: '题材A', stock_num: 3, board_list: [
+            { board_name: '首板', board_num: 1, tab_data: [
+                { stock_code: '000001', stock_name: '股A', rise: -4.58 },
+                { stock_code: '000002', stock_name: '股B', rise: 10.01 }
+            ] },
+            { board_name: '二板', board_num: 2, tab_data: [
+                { stock_code: '000003', stock_name: '股C', rise: 20.01 }
+            ] }
+        ]
+    }, {
+        tab_name: '题材B', stock_num: 1, board_list: [
+            { board_name: '首板', tab_data: [{ ths_code: '000004.SH', stock_name: '股D', rise: 9.98 }] }
+        ]
+    }] }
+});
+assert('TODO92 board_group_data 解析：保留题材顺序 + 负 rise + 代码补零 + 中文板名兜底',
+    hotParsed.length === 2
+    && hotParsed[0].name === '题材A' && hotParsed[1].name === '题材B'
+    && hotParsed[0].stocks.length === 3
+    && hotParsed[0].stocks[0].code === '000001' && hotParsed[0].stocks[0].rise === -4.58
+    && hotParsed[0].stocks[2].boardNum === 2
+    && hotParsed[1].stocks[0].code === '000004' && hotParsed[1].stocks[0].boardNum === 1);
+const hotThemes = [
+    { name: '低板多股', stocks: [{ boardNum: 1 }, { boardNum: 1 }, { boardNum: 1 }] },
+    { name: '高板少股', stocks: [{ boardNum: 4 }, { boardNum: 3 }] },
+    { name: '同高板', stocks: [{ boardNum: 4 }] }
+];
+const byHeight = HOT.sortHotThemes(hotThemes, 'height').map(function (t) { return t.name; });
+const byCount = HOT.sortHotThemes(hotThemes, 'count').map(function (t) { return t.name; });
+assert('TODO92 题材排序：按连板高度降序 / 按涨停家数降序 + 同分稳定',
+    byHeight[0] === '高板少股' && byHeight[1] === '同高板' && byHeight[2] === '低板多股'
+    && byCount[0] === '低板多股' && byCount[1] === '高板少股' && byCount[2] === '同高板');
+assert('TODO92 昨日热点面板 PC/移动端样式 + hidden 兜底 + 版本升级',
+    CSS.indexOf('.zt-hot-panel {') >= 0
+    && /\.zt-hot-panel\[hidden\]\s*\{\s*display:\s*none\s*!important/.test(CSS)
+    && CSS.indexOf('.zt-hot-scroll') >= 0
+    && CSS.indexOf('.zt-hot-theme-stocks') >= 0
+    && /@media \(max-width: 768px\)[\s\S]*\.zt-hot-mobile\s*\{\s*display:\s*block/.test(CSS)
+    && CODE.indexOf('zt_ui_override.css?v=111') >= 0
+    && fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=187') >= 0);
+
+// 2026-12-16 用户反馈昨日热点展示细节修复回归
+assert('昨日热点：股票名按涨幅阈值染色（>6% 红 / <-6% 绿）并写入名称类名',
+    CODE.indexOf('function nameClass(riseVal)') >= 0
+    && CODE.indexOf("n > 6) return ' hot-name-up'") >= 0
+    && CODE.indexOf("n < -6) return ' hot-name-down'") >= 0
+    && CODE.indexOf('nameClass(s.rise)') >= 0);
+
+assert('昨日热点：涨停原因带 title 全文 + tabindex 可点击聚焦',
+    CODE.indexOf('class="zt-hot-reason" title="') >= 0
+    && CODE.indexOf('tabindex="0"') >= 0);
+
+assert('昨日热点：三行汇总统计已移除，仅保留列头涨停数',
+    CODE.indexOf('汇总统计仅保留列头的涨停数') >= 0
+    && CODE.indexOf('最多板数') < 0
+    && CODE.indexOf('连板家数') < 0
+    && CODE.slice(CODE.indexOf('var ZtYesterdayHot'),
+        CODE.indexOf('window.__ZT_HOT__ = ZtYesterdayHot')).indexOf('昨日涨停') < 0);
+
+assert('昨日热点：定时刷新仅在交易窗口内请求（收盘数据完整 / 未开盘不重拉）',
+    /function startAutoRefresh\(\)[\s\S]*?if \(!inRefreshWindow\(\)\) return;[\s\S]*?var settings = getRefreshSettings\(\)/.test(CODE));
+
+assert('昨日热点 CSS：原因省略号 + hover/focus 展开 + 涨跌色 + 字号增大 + 弹性均分列宽',
+    /\.zt-hot-reason\s*\{[\s\S]*?text-overflow:\s*ellipsis[\s\S]*?\}/.test(CSS)
+    && /\.zt-hot-reason:hover,\s*\.zt-hot-reason:focus[\s\S]*?white-space:\s*normal/.test(CSS)
+    && CSS.indexOf('.zt-hot-stock .hot-name.hot-name-up') >= 0
+    && CSS.indexOf('.zt-hot-stock .hot-name.hot-name-down') >= 0
+    && /\.zt-hot-stock\s*\{[\s\S]*?font-size:\s*\.26rem/.test(CSS)
+    && /\.zt-hot-rise\s*\{[\s\S]*?font-size:\s*\.24rem/.test(CSS)
+    && /\.zt-hot-row\s*\{[\s\S]*?width:\s*100%[\s\S]*?min-width:\s*min-content/.test(CSS)
+    && /\.zt-hot-cell\s*\{[\s\S]*?flex:\s*1 1 0[\s\S]*?var\(--zt-hot-cell-min/.test(CSS)
+    && /\.zt-hot-cell\.zt-hot-label\s*\{[\s\S]*?flex:\s*0 0 1\.2rem/.test(CSS));
+
+assert('昨日热点：题材 ≤10 列均分撑满不滚动、>10 才保留最小列宽允许横向滚动',
+    CODE.indexOf("'--zt-hot-cell-min'") >= 0
+    && CODE.indexOf("themes.length <= 10 ? '0' : '2.2rem'") >= 0);
+
+assert('昨日热点：股票名与涨幅之间插入一个空格、涨幅字号调大一号',
+    CODE.indexOf("'\">&nbsp;' + hotEsc(rise.text)") >= 0);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

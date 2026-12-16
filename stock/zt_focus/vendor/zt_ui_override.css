@@ -2102,3 +2102,226 @@ body.zt-ladder-route-active .zt-ladder-route-panel {
     margin: 0;
     padding-bottom: .3rem;
 }
+
+/* ===== TODO92 自建「昨日热点」面板：上一交易日题材涨停股（题材按列 + 板数行头） ===== */
+.zt-hot-panel {
+    display: block !important;
+    width: 100%;
+    margin-bottom: .2rem;
+    overflow: hidden;
+    border: 1px solid var(--zt-line-strong);
+}
+/* 与天梯同理：display:block!important 会盖掉内联 none，离场时用 hidden 兜底 */
+.zt-hot-panel[hidden] {
+    display: none !important;
+}
+.zt-hot-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .18rem;
+    padding: .16rem .2rem;
+    border-bottom: 1px solid var(--zt-line-strong);
+    background: rgba(15, 23, 42, .35);
+}
+.zt-hot-sort {
+    font-size: .22rem;
+    color: #e2e8f0;
+    background: rgba(30, 41, 59, .9);
+    border: 1px solid var(--zt-line-strong);
+    border-radius: .06rem;
+    padding: .05rem .12rem;
+    cursor: pointer;
+}
+.zt-hot-check {
+    display: inline-flex;
+    align-items: center;
+    gap: .06rem;
+    font-size: .24rem;
+    color: #e2e8f0;
+    cursor: pointer;
+    user-select: none;
+}
+.zt-hot-check input {
+    accent-color: #ef4444;
+    width: .26rem;
+    height: .26rem;
+    margin: 0;
+}
+.zt-hot-meta {
+    margin-left: auto;
+    font-size: .22rem;
+    color: #94a3b8;
+}
+.zt-hot-body {
+    padding: .1rem .2rem .2rem;
+}
+/* PC：题材按列铺开，横向可滚；首列板数行头吸左 */
+.zt-hot-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+/* 每张行同题材列严格对齐，且题材少时均分撑满整个表格：
+   行宽=100% 容器宽，单元格 flex:1 1 0 均分剩余空间；题材 ≤10 时 JS 把 --zt-hot-cell-min 置 0，
+   列可自由收缩、不出现横向滚动条；题材 >10 时保留 2.2rem 最小列宽，超宽才出现横向滚动条。
+   行 min-width:min-content 保证内容放不下时撑开行宽触发滚动，而不是强行挤压单元格。
+   单元格 hover/focus-within 时放开 overflow，供超长原因展开完整文本（title 亦提供 hover 全文）。 */
+.zt-hot-row {
+    display: flex;
+    width: 100%;
+    min-width: min-content;
+    border-bottom: 1px solid var(--zt-line-cell);
+}
+.zt-hot-row:nth-child(even) {
+    background: rgba(30, 41, 59, .42);
+}
+.zt-hot-cell {
+    flex: 1 1 0;
+    min-width: var(--zt-hot-cell-min, 2.2rem);
+    box-sizing: border-box;
+    padding: .08rem .1rem;
+    border-right: 1px solid var(--zt-line-cell);
+    font-size: .22rem;
+    color: #e2e8f0;
+    overflow: hidden;
+}
+.zt-hot-cell:hover,
+.zt-hot-cell:focus-within {
+    overflow: visible;
+}
+.zt-hot-cell:last-child {
+    border-right: 0;
+}
+/* 左侧行头（题材概念 / N板）压到最小可容纳文字的宽度，减少横向占用 */
+.zt-hot-cell.zt-hot-label {
+    flex: 0 0 1.2rem;
+    width: 1.2rem;
+    min-width: 1.2rem;
+    max-width: 1.2rem;
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: rgba(15, 23, 42, .96);
+    color: #94a3b8;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.zt-hot-head .zt-hot-cell {
+    background: rgba(15, 23, 42, .82);
+    color: #e2e8f0;
+}
+.zt-hot-theme-head b {
+    color: #93c5fd;
+    word-break: break-all;   /* 列宽有限时长题材名换行，不撑破列宽 */
+}
+.zt-hot-theme-head span {
+    margin-left: .1rem;
+    color: #ef4444;
+    font-size: .2rem;
+}
+.zt-hot-sum {
+    color: #cbd5e1;
+}
+/* 股票行：字号较列表基字号增大一号（.22→.26rem）；
+   股票名默认蓝，涨幅 >6% 标红、<-6% 标绿（类名由适配器 nameClass 写入） */
+.zt-hot-stock {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .06rem;
+    padding: .03rem 0;
+    font-size: .26rem;
+    line-height: 1.35;
+}
+.zt-hot-stock .hot-name {
+    color: #93c5fd;
+    font-weight: 600;
+}
+.zt-hot-stock .hot-name.hot-name-up {
+    color: #ef4444 !important;
+}
+.zt-hot-stock .hot-name.hot-name-down {
+    color: #22c55e !important;
+}
+.zt-hot-board {
+    font-style: normal;
+    font-size: .18rem;
+    color: #fbbf24;
+    border: 1px solid rgba(251, 191, 36, .5);
+    border-radius: .04rem;
+    padding: 0 .04rem;
+}
+/* 涨幅字号较上一版增大一号（.2→.24rem）；股票名与涨幅间的一个空格由适配器写入 &nbsp; */
+.zt-hot-rise {
+    font-style: normal;
+    font-size: .24rem;
+}
+.zt-hot-rise.up { color: #ef4444; }
+.zt-hot-rise.down { color: #22c55e; }
+.zt-hot-rise.flat { color: #94a3b8; }
+/* 涨停原因：默认单行省略号；hover / 点击聚焦后放开换行显示完整内容。
+   title 属性由适配器写入，鼠标悬停另有原生 tooltip 兜底。 */
+.zt-hot-reason {
+    display: block;
+    flex: 0 0 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    font-size: .2rem;
+    color: #94a3b8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: help;
+}
+.zt-hot-reason:hover,
+.zt-hot-reason:focus {
+    outline: none;
+    white-space: normal;
+    overflow: visible;
+    word-break: break-all;
+    color: #e2e8f0;
+    background: #1e293b;
+    border-radius: .04rem;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .45);
+}
+.zt-hot-empty {
+    padding: .2rem;
+    font-size: .24rem;
+    color: #94a3b8;
+    text-align: center;
+}
+/* 移动端：PC 表格隐藏，题材块纵向堆叠，股票三列网格带板数标签 */
+.zt-hot-mobile { display: none; }
+@media (max-width: 768px) {
+    .zt-hot-scroll { display: none; }
+    .zt-hot-mobile { display: block; }
+    .zt-hot-meta { margin-left: 0; width: 100%; }
+    .zt-hot-theme-block {
+        display: flex;
+        align-items: stretch;
+        border-bottom: 1px solid var(--zt-line-cell);
+    }
+    .zt-hot-theme-label {
+        flex: 0 0 1.7rem;
+        padding: .16rem .1rem;
+        font-size: .22rem;
+        color: #e2e8f0;
+        border-right: 1px solid var(--zt-line-cell);
+        background: rgba(15, 23, 42, .5);
+    }
+    .zt-hot-theme-label b { display: block; }
+    .zt-hot-theme-label span { display: block; font-size: .18rem; color: #94a3b8; }
+    .zt-hot-theme-stocks {
+        flex: 1;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        align-content: start;
+    }
+    .zt-hot-theme-stocks .zt-hot-stock {
+        padding: .12rem .08rem;
+        border-right: 1px solid var(--zt-line-cell);
+        border-bottom: 1px solid var(--zt-line-cell);
+        font-size: .26rem;   /* 与 PC 同步增大一号 */
+    }
+    .zt-hot-theme-stocks .zt-hot-stock:nth-child(3n) { border-right: 0; }
+}
