@@ -107,29 +107,44 @@
 
     // UI定制：恢复原站浅色背景；广告位移除；6卡平铺；打板预警改为同款卡片并放到涨停打开后面
 
-    /** 把原「最新」列价格写成「涨幅」列下方小字；原列由 CSS 隐藏，数据节点保留供读取 */
+    /**
+     * 把最新价写成「涨幅」列下方小字（原「最新」列由 CSS 隐藏，DOM 节点保留）。
+     * 取值改为 rowData 缓存（与涨停分类自建面板同源），按左侧 tab-left 行代码一一对应；
+     * 不再从被隐藏的 DOM 列抓取：切池过渡帧列会错位，且旧逻辑的幂等跳过会把首次错值
+     * 永久固化（用户反馈电子城 600658 小字 58.53 ≠ 原站最新价 4.17）。
+     * 主流程：定位各池列表 swiper → 逐行取左侧代码 → 从 rowData 取 latest → 创建/更新小字。
+     */
     function appendPriceSubText() {
-        var wrappers = document.querySelectorAll(
-            '.stcokList-box .table-wrapper .tab-item .tab-right .swiper-container > .swiper-wrapper');
+        var box = document.querySelector('.stcokList-box');
+        if (!box) return;
+        var wrappers = box.querySelectorAll(
+            '.table-wrapper .tab-item .tab-right .swiper-container > .swiper-wrapper');
         Array.prototype.forEach.call(wrappers, function (wrap) {
+            var item = wrap.closest ? wrap.closest('.tab-item') : null;
+            var tl = item && item.querySelector('.tab-left');
+            if (!tl) return;
             var cols = Array.prototype.filter.call(wrap.children, function (child) {
                 return child.classList && child.classList.contains('swiper-table');
             });
-            if (cols.length < 2) return;
+            if (!cols.length) return;
             var changeItems = cols[0].children;
-            var priceItems = cols[1].children;
+            var rows = tl.children;
             for (var i = 0; i < changeItems.length; i++) {
                 var changeItem = changeItems[i];
-                if (changeItem.querySelector && changeItem.querySelector('.zt-price-sub')) continue;
-                var priceText = cols[1].children[i]
-                    && cols[1].children[i].querySelector('.swiper-table-text');
-                if (!priceText) continue;
-                var value = String(priceText.textContent || '').trim();
-                if (!value) continue;
-                var sub = document.createElement('span');
-                sub.className = 'zt-price-sub';
-                sub.textContent = value;
-                changeItem.appendChild(sub);
+                var codeEl = rows[i] && rows[i].querySelector('.tab-left-code');
+                var code = normCode(codeEl && codeEl.textContent);
+                var row = code && rowData[code];
+                if (!row) continue;
+                var lv = row.latest;
+                if (lv === null || lv === undefined || lv === '') continue;
+                var value = Number(lv).toFixed(2);
+                var sub = changeItem.querySelector && changeItem.querySelector('.zt-price-sub');
+                if (!sub) {
+                    sub = document.createElement('span');
+                    sub.className = 'zt-price-sub';
+                    changeItem.appendChild(sub);
+                }
+                if ((sub.textContent || '').trim() !== value) sub.textContent = value;
             }
         });
     }
@@ -2297,7 +2312,9 @@
      */
     var ZtClassify = (function () {
         // 自建 tab 栏标签：涨停池为首位并作为默认页，涨停分类放在涨停池后面；原站栏整体隐藏
-        var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池', '连板天梯'];
+        // 连板天梯不放进池内 tab 栏：真正的自建天梯页只由顶部导航 /linkBoardLadder 路由承载，
+        // 池内入口会在 MutationObserver 中反复写 DOM 造成重入卡死（用户 2026-12-16 反馈）
+        var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池'];
         // 原站池类型值：直接调用 TabPanel.handleTabClick(value)，避免隐藏 DOM 后模拟点击失效
         // 涨停分类无原站池类型（空串），其余按下标与原站 tabList 对应
         // TODO74：声明提升到适配器外层作用域，供 ZtClassify 与盘中定时刷新 triggerDataRefresh 共用
@@ -2778,14 +2795,7 @@
                         window.__ZT_TRACK__.toggle();
                         return;
                     }
-                    // TODO90：自建连板天梯面板（idx7 无对应原站池，直接接管内容区）
-                    if (idx === 7) {
-                        deactivate();
-                        if (trackActive) window.__ZT_TRACK__.hide();
-                        window.__ZT_LADDER__.activate();
-                        return;
-                    }
-                    // TAB_LABELS 比 TAB_VALUES 多"分类/追踪/天梯"三个自建项（idx1/2/7），
+                    // TAB_LABELS 比 TAB_VALUES 多"分类/追踪"两个自建项（idx1/2），
                     // 池 tab 需映射到 TAB_VALUES 真实下标：idx3~6 → idx-1
                     var vIdx = idx > 2 ? idx - 1 : idx;
                     if (idx > 2 && !state.active && !trackActive
@@ -2810,9 +2820,6 @@
                 for (var k2 = 0; k2 < bar.children.length; k2++) {
                     bar.children[k2].classList.toggle('on', TAB_LABELS[k2] === selText);
                 }
-            } else if (ladderActive) {
-                // TODO90：自建天梯激活时保持天梯高亮（bar 重建后不丢）
-                markTab(7);
             } else if (trackActive) {
                 // TODO85：追踪激活时保持追踪高亮（bar 重建后不丢）
                 markTab(2);
@@ -3841,6 +3848,10 @@
             input.value = compact.slice(0, 4) + '-' + compact.slice(4, 6) + '-' + compact.slice(6);
             if (vm) vm.handleSelectDate(compact);           // 原站刷新链路
             else try { console.warn('[ZT-DBG] TODO87 原站根 Vue 未就绪，日期=' + compact); } catch (eL) { /* 忽略 */ }
+            // 自建连板天梯不走原站刷新链路：上一日/下一日/选日期统一通知其按新日期重拉
+            if (window.__ZT_LADDER__ && window.__ZT_LADDER__.onDateChange) {
+                window.__ZT_LADDER__.onDateChange(compact);
+            }
         }
         bar.querySelector('.zt-date-prev').addEventListener('click', function () {
             commit(ztDateShift(input.value || bjToday().slice(0, 4) + '-' + bjToday().slice(4, 6) + '-' + bjToday().slice(6), -1));
@@ -3869,6 +3880,57 @@
         DBG_LAST = now;
         try { console.log('[ZT-DBG] ' + msg); } catch (e) { /* 忽略 */ }
     }
+
+    /**
+     * 顶部 tab 路由桥：与父页面（每日股票系统外壳）通过 postMessage 双向同步当前子页 tab。
+     * 父 → 子：收到 switch 指令后点击顶部对应 tab；子 → 父：上报当前 sub，由父页更新地址栏。
+     * vendor 用 replaceState 改 hash 不触发 hashchange，因此保留 500ms 低频轮询兜底。
+     */
+    var ZtRouteBridge = (function () {
+        var SUB_TABS = ['limtupStrength', 'bestTureye', 'linkBoardLadder'];
+        var lastReported = '';
+        /** 从 iframe hash 解析当前子 tab，空/未知时回退涨停强度 */
+        function currentSub() {
+            var h = String(location.hash || '');
+            for (var i = 0; i < SUB_TABS.length; i++) {
+                if (h.indexOf('/' + SUB_TABS[i]) >= 0) return SUB_TABS[i];
+            }
+            return 'limtupStrength';
+        }
+        /** 上报当前子 tab 给父页面（同 tab 不重复上报） */
+        function report() {
+            if (!window.parent || window.parent === window) return;
+            var sub = currentSub();
+            if (sub === lastReported) return;
+            lastReported = sub;
+            try {
+                window.parent.postMessage({
+                    type: 'dailystock:ztfocus:route', sub: sub, from: 'ztfocus'
+                }, '*');
+            } catch (e) { /* 跨域环境忽略 */ }
+        }
+        /** 应用父页面指令：点击顶部 tab，由 vendor 路由接管切页 */
+        function applySub(sub) {
+            var idx = SUB_TABS.indexOf(sub);
+            if (idx < 0) return;
+            var items = document.querySelectorAll('.tab-bar .tab-item');
+            if (!items.length || !items[idx]) return;
+            items[idx].click();
+        }
+        /** 注册消息监听与路由上报（hashchange + 轮询兜底） */
+        function init() {
+            window.addEventListener('message', function (e) {
+                var d = e.data;
+                if (!d || d.type !== 'dailystock:ztfocus:switch' || d.from !== 'main') return;
+                applySub(d.sub);
+            });
+            window.addEventListener('hashchange', function () { setTimeout(report, 0); });
+            if (typeof window.setInterval === 'function') window.setInterval(report, 500);
+            setTimeout(report, 800);
+        }
+        return { init: init, applySub: applySub, currentSub: currentSub };
+    })();
+    window.__ZT_ROUTE_BRIDGE__ = ZtRouteBridge;
 
     document.addEventListener('DOMContentLoaded', function () {
         // v145：版本号从自身 script src 动态解析（此前写死 v141，v142-v145 漏更误导排查）
@@ -3907,6 +3969,8 @@
         }
         // TODO90：启动/刷新时仅做一次顶层路由判定；后续切换由 hashchange 接管，不进入 MutationObserver
         if (currentRoute() === '/linkBoardLadder' && window.__ZT_LADDER__) window.__ZT_LADDER__.activateRoute();
+        // 顶层 tab 路由桥：响应父页面切 tab 指令 + 上报当前路由以同步地址栏
+        ZtRouteBridge.init();
         // 宽度覆盖（右移让出 mini 分时列 + 列宽调整）应用后通知原站 Swiper 重新计算，
         // 确保右侧列铺满内容区且 transform 不残留过期偏移
         setTimeout(function () {
@@ -4057,6 +4121,8 @@
             date: '', loading: false, error: '', sig: ''
         };
         var cache = { date: '', prevDate: '', today: [], prev: [] };
+        // 日期切换时若上一请求尚未完成，暂存目标日期，待完成后补拉（避免快速切日被 loading 守卫吞掉）
+        var pendingDate = '';
 
         /** 读取/保存复选框状态（涨停原因沿用 TODO71 的 key，避免两套开关语义不一致） */
         function lsRead(key) {
@@ -4342,15 +4408,22 @@
          * 仅勾选「未晋级股票」时额外用 board_group_data 拉上一交易日完整板数（含首板），
          * 不复用天梯接口取昨日连板数（该接口不返回首板）。
          */
-        function load(force) {
-            var date = currentDate();
+        /**
+         * 拉取指定交易日天梯数据；dateOverride 用于日期条切日（不依赖 currentDate 的异步更新时机）。
+         * 主流程：解析日期 → 命中缓存直接渲染 → loading 中暂存日期 → 请求 → 完成后补拉暂存日期。
+         */
+        function load(force, dateOverride) {
+            var date = dateOverride || currentDate();
             var pDate = failedOn() ? prevDate(date) : '';
             if (!force && cache.date === date && cache.today.length
                 && (!failedOn() || cache.prevDate === pDate)) {
                 render();
                 return Promise.resolve(true);
             }
-            if (state.loading) return Promise.resolve(false);
+            if (state.loading) {
+                if (dateOverride) pendingDate = dateOverride;
+                return Promise.resolve(false);
+            }
             state.loading = true;
             state.error = '';
             state.date = date;
@@ -4363,15 +4436,53 @@
                 cache.today = parseLadderResponse(results[0]);
                 cache.prev = pDate ? parseBoardGroupLadder(results[1]) : [];
                 state.loading = false;
+                finishPendingDate();
                 render();
                 return true;
             }).catch(function (e) {
                 state.loading = false;
                 state.error = e && e.message ? e.message : String(e);
+                finishPendingDate();
                 render();
                 return false;
             });
         }
+
+        /** 切日期间暂存的目标日期在本次请求结束后补拉，避免快速切日丢请求 */
+        function finishPendingDate() {
+            if (!pendingDate || pendingDate === state.date) { pendingDate = ''; return; }
+            var next = pendingDate;
+            pendingDate = '';
+            load(true, next);
+        }
+
+        /**
+         * 日期切换入口（自建日期条上一日/下一日/选日期统一调用）。
+         * 自建天梯不接原站刷新链路，需按新日期主动重拉。
+         * @param {string} dateStr YYYYMMDD
+         */
+        function onDateChange(dateStr) {
+            var d = String(dateStr || '');
+            if (!state.active || !/^\d{8}$/.test(d)) return;
+            if (d === state.date && !state.error) return;
+            if (state.loading) { pendingDate = d; return; }
+            load(true, d);
+        }
+
+        /** 轮询兜底：原站 nowDate 被外部改变时也触发重拉（vendor 切日不发标准事件） */
+        function watchDateChange() {
+            if (typeof window.setInterval !== 'function') return;
+            var last = currentDate();
+            window.setInterval(function () {
+                var d = currentDate();
+                if (!d) return;
+                if (!state.active) { last = d; return; }
+                if (d === last) return;
+                last = d;
+                onDateChange(d);
+            }, 400);
+        }
+        watchDateChange();
 
         /** 渲染自建天梯：签名不变时跳过 DOM 写入，避免 MutationObserver 无限重放 */
         function render() {
@@ -4423,7 +4534,10 @@
             body.innerHTML = html;
         }
 
-        /** 激活自建天梯：与其他自建面板互斥 → 显示面板 → 拉取数据 */
+        /**
+         * 激活自建天梯（兼容入口，正常路径由顶部 /linkBoardLadder 的 activateRoute() 承载）。
+         * 池内 tab 栏已移除连板天梯，此处不再维护池内高亮。
+         */
         function activate() {
             if (window.__ZT_CLS__ && window.__ZT_CLS__.deactivate) window.__ZT_CLS__.deactivate();
             if (window.__ZT_TRACK__ && window.__ZT_TRACK__.hide) window.__ZT_TRACK__.hide();
@@ -4432,7 +4546,6 @@
             if (!state.panel) return;
             state.panel.style.display = 'block';
             hideOriginal(true);
-            if (window.__ZT_CLS__ && window.__ZT_CLS__.markTab) window.__ZT_CLS__.markTab(7);
             state.sig = '';
             load(false);
         }
@@ -4487,7 +4600,7 @@
             activate: activate, hide: hide, sync: sync,
             activateRoute: activateRoute, deactivateRoute: deactivateRoute,
             isActive: function () { return state.active; },
-            setReason: setReason, setFailed: setFailed,
+            setReason: setReason, setFailed: setFailed, onDateChange: onDateChange,
             parseLadderResponse: parseLadderResponse, parseBoardGroupLadder: parseBoardGroupLadder,
             boardHeightFromName: boardHeightFromName, buildRows: buildRows,
             prevDate: prevDate, ladderUrl: ladderUrl,

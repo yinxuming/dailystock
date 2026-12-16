@@ -28,8 +28,13 @@ const Shell = (function () {
     // stock应用页面（共用appFrame）
     const STOCK_PAGES = ['market', 'fupan', 'callauction', 'ztfocus', 'watchlist', 'settings'];
 
+    // 涨停聚焦顶部 3 个 tab 支持 URL 直达：#/ztfocus/{sub}
+    const ZTFOCUS_SUBS = ['limtupStrength', 'bestTureye', 'linkBoardLadder'];
+
     // 当前激活菜单（默认板块资金）
     let activeMenu = 'sector';
+    // 当前涨停聚焦子 tab（来自 URL 或子应用上报），用于地址栏同步与 iframe src 下发
+    let currentSub = '';
 
     // stock应用iframe是否已加载完成（加载完成前只能通过 src 跳转）
     let frameReady = false;
@@ -42,13 +47,29 @@ const Shell = (function () {
     const collapseBtn = document.getElementById('btnCollapse');
 
     /**
-     * 同步当前菜单到地址栏hash（TODO12：外壳每个菜单对应不同URL，可收藏直达）
+     * 同步当前菜单（含涨停聚焦子 tab）到地址栏 hash，URL 可收藏直达。
      * @param {string} menu 菜单标识
+     * @param {string} [sub] 涨停聚焦顶部 tab（limtupStrength/bestTureye/linkBoardLadder）
      */
-    function syncMenuHash(menu) {
+    function syncMenuHash(menu, sub) {
         try {
-            history.replaceState(null, '', location.pathname + '#/' + menu);
+            let hash = '#/' + menu;
+            if (menu === 'ztfocus' && sub && ZTFOCUS_SUBS.includes(sub)) hash += '/' + sub;
+            history.replaceState(null, '', location.pathname + hash);
         } catch (e) { /* 忽略 */ }
+    }
+
+    /**
+     * 拼接 stock 应用 iframe 地址：涨停聚焦直达时把子 tab 作为 ?sub= 传给子应用。
+     * @param {string} menu 菜单标识
+     * @param {string} src 菜单原始 data-src
+     * @returns {string} 实际加载地址
+     */
+    function stockSrc(menu, src) {
+        if (menu === 'ztfocus' && currentSub) {
+            return src + '&sub=' + encodeURIComponent(currentSub);
+        }
+        return src;
     }
 
     /**
@@ -71,27 +92,40 @@ const Shell = (function () {
             frameReady = true;
         });
 
+        // 子应用上报涨停聚焦顶部 tab → 同步地址栏 hash（点击 tab 后 URL 变化）
+        window.addEventListener('message', (e) => {
+            const d = e.data;
+            if (!d || d.type !== 'dailystock:shell:subchange') return;
+            if (e.source !== frame.contentWindow) return;
+            if (activeMenu !== 'ztfocus' || !ZTFOCUS_SUBS.includes(d.sub)) return;
+            currentSub = d.sub;
+            syncMenuHash('ztfocus', currentSub);
+        });
+
         // 恢复菜单栏收起状态（默认展开）
         if (localStorage.getItem(COLLAPSED_KEY) === '1') {
             setCollapsed(true, false);
         }
 
-        // 恢复上次选中的菜单：URL hash（#/fupan 可收藏直达）> localStorage记忆 > 默认板块资金
+        // 恢复上次选中的菜单：URL hash（#/fupan 或 #/ztfocus/linkBoardLadder 可收藏直达）
+        // > localStorage记忆 > 默认板块资金
         let target = localStorage.getItem(ACTIVE_MENU_KEY);
         const hash = location.hash;
         if (hash && hash.startsWith('#/')) {
-            const m = hash.slice(2).split(/[/?]/)[0];
+            const parts = hash.slice(2).split('?')[0].split('/');
+            const m = parts[0];
             if (menuItemsOwn(m)) target = m;
+            if (m === 'ztfocus' && parts[1] && ZTFOCUS_SUBS.includes(parts[1])) currentSub = parts[1];
         }
         if (!target || !menuItemsOwn(target)) target = 'sector';
         if (target === activeMenu) {
             // 默认菜单与恢复值相同：直接加载（switchMenu对相同菜单短路）
             const btn = document.querySelector(`.shell-menu-item[data-menu="${target}"]`);
-            if (btn) showFrame(appOf(target), btn.dataset.src);
+            if (btn) showFrame(appOf(target), stockSrc(target, btn.dataset.src));
         } else {
-            switchMenu(target);
+            switchMenu(target, true);
         }
-        syncMenuHash(target);
+        syncMenuHash(target, currentSub);
     }
 
     /**
@@ -165,17 +199,18 @@ const Shell = (function () {
      *    否则设置src跳转到目标页面
      * @param {string} menu 菜单标识：sector/market/fupan/watchlist/settings/ktrain
      */
-    function switchMenu(menu) {
+    function switchMenu(menu, restoring) {
         if (menu === activeMenu) return;
         const btn = document.querySelector(`.shell-menu-item[data-menu="${menu}"]`);
         if (!btn) return;
 
-        // 更新高亮与持久化 + TODO12：URL hash同步
+        // 更新高亮与持久化 + TODO12：URL hash同步；用户主动切菜单时清掉旧子 tab
+        if (!restoring && menu !== 'ztfocus') currentSub = '';
         menuItems.forEach(b => b.classList.toggle('active', b === btn));
         const prevMenu = activeMenu;
         activeMenu = menu;
         localStorage.setItem(ACTIVE_MENU_KEY, menu);
-        syncMenuHash(menu);
+        syncMenuHash(menu, currentSub);
 
         if (menu === 'sector') {
             showFrame('sector', btn.dataset.src);
@@ -196,8 +231,10 @@ const Shell = (function () {
         if (wasStock) {
             // 同应用切换：postMessage 让子应用内部切tab，保留其运行状态
             try {
-                showFrame('stock', btn.dataset.src);
-                frame.contentWindow.postMessage({ type: 'dailystock:navigate', page: menu }, '*');
+                showFrame('stock', stockSrc(menu, btn.dataset.src));
+                frame.contentWindow.postMessage({
+                    type: 'dailystock:navigate', page: menu, sub: currentSub
+                }, '*');
                 return;
             } catch (e) {
                 console.warn('postMessage 切换失败，回退到 src 跳转:', e);
@@ -205,8 +242,8 @@ const Shell = (function () {
         }
         // 跨应用切换（或postMessage失败兜底）：设置src跳转
         frameReady = false;
-        showFrame('stock', btn.dataset.src);
-        if (!wasStock) frame.src = btn.dataset.src;
+        showFrame('stock', stockSrc(menu, btn.dataset.src));
+        if (!wasStock) frame.src = stockSrc(menu, btn.dataset.src);
     }
 
     return { init };

@@ -228,7 +228,7 @@ assert('切回涨停强度时通知子页复位到涨停池',
     RENDER_JS.indexOf("dailystock:ztfocus:activate") >= 0
     && CODE.indexOf("e.data.type === 'dailystock:ztfocus:activate'") >= 0
     && CODE.indexOf('resetToDefault: function ()') >= 0);
-assert('父应用加载新版 zt_render.js', PARENT_HTML.indexOf('zt_focus/zt_render.js?v=4') >= 0);
+assert('父应用加载新版 zt_render.js', PARENT_HTML.indexOf('zt_focus/zt_render.js?v=5') >= 0);
 // TODO76：范围扩大到全部 /dataapi/limit_up/ 下带 limit=15 的接口（不再限定 limit_up_pool）
 assert('池接口首屏请求提升到 limit=200',
     CODE.indexOf('function boostZtPoolLimit(url)') >= 0
@@ -238,11 +238,14 @@ assert('涨停池内层滚动触底转发给原站分页',
     CODE.indexOf('function bindOriginalTableScroll()') >= 0
     && CODE.indexOf('bindOriginalTableScroll();') >= 0
     && CODE.indexOf('document.dispatchEvent(evt)') >= 0);
-// TODO85/v139/TODO90：自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池→自建连板天梯
-assert('自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池→连板天梯',
-    CODE.indexOf("var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池', '连板天梯'];") >= 0
+// TODO85/v139：自建 tab 顺序为涨停池→涨停分类→涨停追踪→原站四池；连板天梯只在顶部导航
+assert('自建池 tab 不含连板天梯（真正在顶部 /linkBoardLadder 路由）',
+    CODE.indexOf("var TAB_LABELS = ['涨停池', '涨停分类', '涨停追踪', '冲刺涨停', '连板池', '炸板池', '跌停池'];") >= 0
     && CODE.indexOf("var TAB_VALUES = ['limit_up_pool', '', 'limit_up', 'continuous_limit_pool', 'open_limit_pool', 'lower_limit_pool'];") >= 0
-    && CODE.indexOf('var vIdx = idx > 2 ? idx - 1 : idx;') >= 0);
+    && CODE.indexOf('var vIdx = idx > 2 ? idx - 1 : idx;') >= 0
+    && CODE.indexOf('连板天梯不放进池内 tab 栏') >= 0
+    && CODE.indexOf('if (idx === 7)') < 0
+    && CODE.indexOf('markTab(7)') < 0);
 assert('点击涨停分类走新下标 1', CODE.indexOf('if (idx === 1) { activate(); return; }') >= 0);
 // TODO81：路由切换不再清 state.active（手机端重渲染会把激活中的分类退回涨停池）；
 // v139：默认进入涨停池守卫需同时尊重追踪激活态
@@ -624,8 +627,8 @@ assert('v174 完整行判定纳入成交金额 19/turnover（覆盖仅缺该列�
     && CODE.indexOf('&& hasOpen && hasTurnover;') >= 0);
 
 // ---------- TODO90 自建连板天梯页面 ----------
-assert('TODO90 自建连板天梯 tab/面板/接口/复选开关均已接入',
-    CODE.indexOf("'跌停池', '连板天梯'];") >= 0
+assert('TODO90 自建连板天梯面板/接口/复选开关均已接入',
+    CODE.indexOf("'跌停池'];") >= 0
     && CODE.indexOf('var ZtLadder = (function () {') >= 0
     && CODE.indexOf("panel.className = 'zt-cls-panel zt-ladder-panel'") >= 0
     && CODE.indexOf('continuous_limit_up') >= 0
@@ -737,6 +740,58 @@ assert('TODO90 昨日首板并入今日2板行（天梯接口不返回首板，�
     !!ladderRowFirst && ladderRowFirst.prevTotal === 2 && ladderRowFirst.promoted === 1
     && ladderRowFirst.rate === '50%'
     && ladderRowFirst.stocks.some(function (s) { return s.code === '000012' && s.failed === true; }));
+
+// ---------- v181 涨幅列现价小字取值修复 ----------
+assert('v181 涨幅列小字按代码从 rowData 取 latest，不再从隐藏 DOM 列抓取',
+    CODE.indexOf('var code = normCode(codeEl && codeEl.textContent);') >= 0
+    && CODE.indexOf('var row = code && rowData[code];') >= 0
+    && CODE.indexOf('var value = Number(lv).toFixed(2);') >= 0
+    && CODE.indexOf('var priceItems = cols[1].children;') < 0
+    && CODE.indexOf('cols[1].children[i]') < 0
+    && CODE.indexOf("if (changeItem.querySelector && changeItem.querySelector('.zt-price-sub')) continue;") < 0
+    && CODE.indexOf("if ((sub.textContent || '').trim() !== value) sub.textContent = value;") >= 0);
+
+// ---------- v182 顶部 tab URL 直达 ----------
+const MAIN_CODE = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'main.js'), 'utf8');
+const RENDER_CODE = fs.readFileSync(path.join(__dirname, '..', 'zt_render.js'), 'utf8');
+assert('v182 子页路由桥：父→子切 tab + 子→父上报 + 轮询兜底',
+    CODE.indexOf('var ZtRouteBridge = (function () {') >= 0
+    && CODE.indexOf("'dailystock:ztfocus:route'") >= 0
+    && CODE.indexOf("'dailystock:ztfocus:switch'") >= 0
+    && CODE.indexOf('window.setInterval(report, 500)') >= 0
+    && CODE.indexOf('ZtRouteBridge.init();') >= 0
+    && CODE.indexOf("var SUB_TABS = ['limtupStrength', 'bestTureye', 'linkBoardLadder'];") >= 0);
+assert('v182 父页支持 #/ztfocus/{sub} 直达且地址栏随点击变化',
+    MAIN_CODE.indexOf("ztfocus:   ['limtupStrength', 'bestTureye', 'linkBoardLadder']") >= 0
+    && MAIN_CODE.indexOf("route.page === 'ztfocus' && typeof ZTFocus !== 'undefined' && ZTFocus.presetSub") >= 0
+    && RENDER_CODE.indexOf("' src=\"zt_focus/index.html?cb='") >= 0
+    && RENDER_CODE.indexOf("'dailystock:ztfocus:route'") >= 0
+    && RENDER_CODE.indexOf("'dailystock:ztfocus:switch'") >= 0
+    && RENDER_CODE.indexOf('onTabActivated: onTabActivated') >= 0);
+const ROOT_DIR = path.join(__dirname, '..', '..', '..');
+const SHELL_CODE = fs.readFileSync(path.join(ROOT_DIR, 'web_shell', 'js', 'shell.js'), 'utf8');
+const SHELL_HTML = fs.readFileSync(path.join(ROOT_DIR, 'web_shell', 'index.html'), 'utf8');
+assert('v182 外壳支持 #/ztfocus/{sub} 直达、地址栏回写与 src 下发',
+    SHELL_CODE.indexOf("const ZTFOCUS_SUBS = ['limtupStrength', 'bestTureye', 'linkBoardLadder']") >= 0
+    && SHELL_CODE.indexOf("dailystock:shell:subchange") >= 0
+    && SHELL_CODE.indexOf('stockSrc(target, btn.dataset.src)') >= 0
+    && SHELL_CODE.indexOf('syncMenuHash(menu, currentSub)') >= 0
+    && MAIN_CODE.indexOf("type: 'dailystock:shell:subchange'") >= 0
+    && MAIN_CODE.indexOf("data.page === 'ztfocus' && typeof ZTFocus !== 'undefined'") >= 0
+    && SHELL_HTML.indexOf('js/shell.js?v=7') >= 0);
+
+// ---------- v183 连板天梯切日重拉 ----------
+assert('v183 连板天梯切日重拉：日期条通知 + 轮询兜底 + loading 暂存补拉',
+    CODE.indexOf('function onDateChange(dateStr)') >= 0
+    && CODE.indexOf('function finishPendingDate()') >= 0
+    && CODE.indexOf('function watchDateChange()') >= 0
+    && CODE.indexOf('watchDateChange();') >= 0
+    && CODE.indexOf('function load(force, dateOverride)') >= 0
+    && CODE.indexOf('var date = dateOverride || currentDate();') >= 0
+    && CODE.indexOf('window.__ZT_LADDER__.onDateChange(compact);') >= 0
+    && CODE.indexOf('onDateChange: onDateChange,') >= 0);
+assert('v183 适配器版本已升级到 183',
+    fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=183') >= 0);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

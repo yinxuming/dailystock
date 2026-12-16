@@ -868,6 +868,8 @@ const App = (function () {
         market:    ['all', 'focus'],               // TODO16.3：市场异动/关注异动
         fupan:     ['market', 'sectors', 'zt', 'score'],
         settings:  ['monitor', 'cache', 'proxy'],
+        // 涨停聚焦顶部 3 个 tab 支持 URL 直达：#/ztfocus/{sub}
+        ztfocus:   ['limtupStrength', 'bestTureye', 'linkBoardLadder'],
         // watchlist无二级tab（TODO16.1异动风险tab移除，仅保留浏览视图+分组栏）
     };
 
@@ -910,6 +912,9 @@ const App = (function () {
             } else if (route.page === 'market' && ['all', 'focus'].includes(route.sub)) {
                 // TODO16.3：市场行情页二级tab直达（#/market/focus 关注异动）
                 switchMarketSub(route.sub, false);
+            } else if (route.page === 'ztfocus' && typeof ZTFocus !== 'undefined' && ZTFocus.presetSub) {
+                // 涨停聚焦顶部 tab 直达：预置子路由，switchTab 激活 ZTFocus.init 时落到 iframe src
+                ZTFocus.presetSub(route.sub);
             }
         }
         if (route.date && route.page === 'fupan' && typeof Fupan !== 'undefined' && Fupan.presetDate) {
@@ -1010,6 +1015,14 @@ const App = (function () {
                 routeState.date = date;
             }
             syncRouteHash(false);
+            // 涨停聚焦顶部 tab 变化上报外壳，让浏览器地址栏 #/ztfocus/{sub} 同步
+            if (page === 'ztfocus' && sub && window.parent && window.parent !== window) {
+                try {
+                    window.parent.postMessage({
+                        type: 'dailystock:shell:subchange', page: 'ztfocus', sub: sub
+                    }, '*');
+                } catch (e) { /* 跨域忽略 */ }
+            }
         });
 
         // hashchange：手动编辑URL或浏览器前进/后退时按新路由切换
@@ -1080,6 +1093,10 @@ const App = (function () {
                         Fupan.presetSub(data.sub);
                         // 直接让 Fupan 重激活（或等待下次 loadDate 时读子tab）
                         if (typeof Fupan.switchSub === 'function') Fupan.switchSub(data.sub);
+                    } else if (data.page === 'ztfocus' && typeof ZTFocus !== 'undefined') {
+                        // 外壳同应用切回涨停聚焦时按 URL 子 tab 直达对应顶部页
+                        if (ZTFocus.presetSub) ZTFocus.presetSub(data.sub);
+                        if (ZTFocus.switchSub) ZTFocus.switchSub(data.sub);
                     } else if (data.page === 'settings' && VALID_SUB_TABS.settings.includes(data.sub)) {
                         const btn = document.querySelector(`[data-settings-tab="${data.sub}"]`);
                         if (btn) btn.click();
