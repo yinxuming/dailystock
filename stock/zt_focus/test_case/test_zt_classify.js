@@ -273,9 +273,9 @@ assert('追踪表头/行完全复用分类样式类（zt-cls-row/zt-cls-nav/zt-c
     && CODE.indexOf('zt-cls-head-row zt-track-grid') >= 0);
 
 // ---------- v141 涨停追踪第二批反馈回归 ----------
-assert('列头 sticky top 动态适配为分类/追踪共享实现（各调用一次）',
+assert('列头 sticky top 动态适配为分类/追踪/昨日热点共享实现（各调用一次）',
     CODE.indexOf('function watchHeadStickyTop(headScroll)') >= 0
-    && (CODE.match(/watchHeadStickyTop\(headScroll\);/g) || []).length === 2);
+    && (CODE.match(/watchHeadStickyTop\(headScroll\);/g) || []).length === 3);
 assert('搜索建议 input 事件委托到 panel（直绑节点随 render 重建丢失）',
     CODE.indexOf("p.addEventListener('input'") >= 0
     && CODE.indexOf("search.addEventListener('input'") < 0);
@@ -875,8 +875,8 @@ assert('TODO92 昨日热点面板 PC/移动端样式 + hidden 兜底 + 版本升
     && CSS.indexOf('.zt-hot-scroll') >= 0
     && CSS.indexOf('.zt-hot-theme-stocks') >= 0
     && /@media \(max-width: 768px\)[\s\S]*\.zt-hot-mobile\s*\{\s*display:\s*block/.test(CSS)
-    && CODE.indexOf('zt_ui_override.css?v=113') >= 0
-    && fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=190') >= 0);
+    && CODE.indexOf('zt_ui_override.css?v=115') >= 0
+    && fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=192') >= 0);
 
 // 2026-12-16 用户反馈昨日热点展示细节修复回归
 assert('昨日热点：股票名按涨幅阈值染色（>6% 红 / <-6% 绿）并写入名称类名',
@@ -924,6 +924,27 @@ assert('昨日热点：移动端按板数分组（标签行首一次）+ 吸顶�
 
 assert('昨日热点：股票名与涨幅之间插入一个空格、涨幅字号调大一号',
     CODE.indexOf("'\">&nbsp;' + hotEsc(rise.text)") >= 0);
+
+// 2026-12-17 列头吸顶 + 强制刷新按钮 + 尾部更新时间
+assert('昨日热点：表头独立 sticky 容器 + 横滚同步 + 动态吸顶 top',
+    CODE.indexOf('zt-hot-head-scroll') >= 0
+    && CODE.indexOf('headScroll.innerHTML = headHtml') >= 0
+    && CODE.indexOf('bindHotScrollSync(panel)') >= 0
+    && CODE.indexOf('watchHeadStickyTop(headScroll)') >= 0
+    && /\.zt-hot-head-scroll\s*\{[\s\S]*?position:\s*sticky[\s\S]*?top:\s*var\(--zt-sticky-top/.test(CSS)
+    && /@media[\s\S]*?\.zt-hot-head-scroll\s*\{\s*display:\s*none/.test(CSS)
+    && /\.zt-hot-panel\s*\{[\s\S]*?overflow:\s*visible/.test(CSS));
+
+assert('昨日热点：强制刷新按钮（原因复选框后）绕过间隔定时重拉',
+    CODE.indexOf('class="zt-hot-refresh"') >= 0
+    && CODE.indexOf("t.classList.contains('zt-hot-refresh')") >= 0
+    && /contains\('zt-hot-refresh'\)\)\s*return;\s*load\(true\)/.test(CODE));
+
+assert('昨日热点：操作区尾部显示列表数据更新时间（HH:MM:SS，纳入签名）',
+    CODE.indexOf('function hotTimeText(ts)') >= 0
+    && CODE.indexOf("' · 更新 ' + hotTimeText(state.lastFetchAt)") >= 0
+    && CODE.indexOf('state.lastFetchAt, themes]') >= 0
+    && CODE.indexOf('hotTimeText: ZtYesterdayHot.hotTimeText') >= 0);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

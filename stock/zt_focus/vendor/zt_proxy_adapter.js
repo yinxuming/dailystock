@@ -3984,7 +3984,7 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=113';  // TODO92：昨日热点面板 PC/移动端样式（v113 表格底部留白20px）
+        link.href = 'vendor/zt_ui_override.css?v=115';  // TODO92：昨日热点面板 PC/移动端样式（v115 列头吸顶/刷新按钮/更新时间/panel overflow 修复）
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -4784,6 +4784,14 @@
             var v = Number(n) || 0;
             return v <= 1 ? '首板' : (v + '板');
         }
+        /** 更新时间点格式化（HH:MM:SS 北京时间）：无记录时显示 - */
+        function hotTimeText(ts) {
+            var n = Number(ts);
+            if (!isFinite(n) || n <= 0) return '-';
+            var d = new Date(n);
+            function pad(x) { return x < 10 ? '0' + x : String(x); }
+            return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+        }
         /** 最新涨幅格式化：保留符号与两位小数，负值时带 minus 类 */
         function riseText(v) {
             var n = Number(v);
@@ -4811,8 +4819,10 @@
                     + '</select>'
                     + '<label class="zt-hot-check"><input type="checkbox" data-zt-hot-rise>最新涨幅</label>'
                     + '<label class="zt-hot-check"><input type="checkbox" data-zt-hot-reason>涨停原因</label>'
+                    + '<button type="button" class="zt-hot-refresh" title="立即刷新昨日热点接口（不受定时刷新间隔限制）">刷新</button>'
                     + '<span class="zt-hot-meta"></span></div>'
                     + '<div class="zt-hot-body">'
+                    + '<div class="zt-hot-head-scroll"></div>'
                     + '<div class="zt-hot-scroll"></div>'
                     + '<div class="zt-hot-mobile"></div>'
                     + '</div>';
@@ -4830,8 +4840,38 @@
                         setReason(!!t.checked);
                     }
                 });
+                // 刷新按钮：强制重拉上一交易日接口，绕过 startAutoRefresh 的间隔/窗口限制
+                panel.addEventListener('click', function (e) {
+                    var t = e.target;
+                    if (!t || !t.classList || !t.classList.contains('zt-hot-refresh')) return;
+                    load(true);
+                });
+                bindHotScrollSync(panel);
             }
             return panel;
+        }
+
+        /**
+         * 昨日热点列头吸顶配套：表头行(.zt-hot-head-scroll)与表体(.zt-hot-scroll)是两个
+         * 独立横滚区，双向同步 scrollLeft 保持题材列对齐；吸顶 top 复用 watchHeadStickyTop
+         * 实测 fixed 层底缘动态写入，避开 vendor 吸顶层遮挡（同涨停分类/追踪）。
+         */
+        function bindHotScrollSync(panel) {
+            var headScroll = panel.querySelector('.zt-hot-head-scroll');
+            var main = panel.querySelector('.zt-hot-scroll');
+            if (!headScroll || !main) return;
+            var syncing = false;
+            headScroll.addEventListener('scroll', function () {
+                if (syncing) return; syncing = true;
+                main.scrollLeft = headScroll.scrollLeft;
+                syncing = false;
+            }, { passive: true });
+            main.addEventListener('scroll', function () {
+                if (syncing) return; syncing = true;
+                headScroll.scrollLeft = main.scrollLeft;
+                syncing = false;
+            }, { passive: true });
+            watchHeadStickyTop(headScroll);
         }
 
         /** 隐藏原站表头/表体，面板接管内容区；show=true 隐藏 */
@@ -4889,31 +4929,34 @@
             var riseCb = panel.querySelector('[data-zt-hot-rise]');
             var reasonCb = panel.querySelector('[data-zt-hot-reason]');
             var meta = panel.querySelector('.zt-hot-meta');
+            var headScroll = panel.querySelector('.zt-hot-head-scroll');
             var pc = panel.querySelector('.zt-hot-scroll');
             var mb = panel.querySelector('.zt-hot-mobile');
-            if (!sortSel || !riseCb || !reasonCb || !meta || !pc || !mb) return;
+            if (!sortSel || !riseCb || !reasonCb || !meta || !headScroll || !pc || !mb) return;
             sortSel.value = state.sortMode;
             riseCb.checked = state.riseOn;
             reasonCb.checked = state.reasonOn;
 
             var themes = sortHotThemes(state.themes, state.sortMode);
+            // lastFetchAt 纳入签名：强制刷新/定时重拉后即使题材数据未变，也需刷新尾部更新时间
             var sig = JSON.stringify([state.date, state.sortMode, state.riseOn, state.reasonOn,
-                state.loading, state.error, themes]);
+                state.loading, state.error, state.lastFetchAt, themes]);
             if (sig === state.sig) return;
             state.sig = sig;
 
             var total = 0;
             for (var ti = 0; ti < themes.length; ti++) total += themes[ti].stocks.length;
-            meta.textContent = '上一交易日 ' + (state.date || '-') + ' · 题材 ' + themes.length
-                + ' · 涨停 ' + total + ' 只'
-                + (state.loading ? ' · 加载中…' : '');
+            meta.textContent = '上一交易日 ' + (state.date || '-') + ' · 涨停 ' + total + ' 只'
+                + (state.loading ? ' · 加载中…' : ' · 更新 ' + hotTimeText(state.lastFetchAt));
 
             if (state.error) {
+                headScroll.innerHTML = '';
                 pc.innerHTML = '<div class="zt-hot-empty">昨日热点加载失败：' + hotEsc(state.error) + '</div>';
                 mb.innerHTML = pc.innerHTML;
                 return;
             }
             if (!themes.length) {
+                headScroll.innerHTML = '';
                 var empty = state.loading ? '昨日热点加载中…' : '暂无昨日热点数据';
                 pc.innerHTML = '<div class="zt-hot-empty">' + empty + '</div>';
                 mb.innerHTML = pc.innerHTML;
@@ -4955,13 +4998,16 @@
             }
             var boardNums = Object.keys(boardMap).map(Number).sort(function (x, y) { return y - x; });
 
-            var h = '<div class="zt-hot-row zt-hot-head"><div class="zt-hot-cell zt-hot-label">题材概念</div>';
+            // 表头单独写入 sticky 容器，表体保留板数行；两者横滚由 bindHotScrollSync 同步
+            var headHtml = '<div class="zt-hot-row zt-hot-head"><div class="zt-hot-cell zt-hot-label">题材概念</div>';
             for (var c = 0; c < themes.length; c++) {
-                h += '<div class="zt-hot-cell zt-hot-theme-head"><b>' + hotEsc(themes[c].name)
+                headHtml += '<div class="zt-hot-cell zt-hot-theme-head"><b>' + hotEsc(themes[c].name)
                     + '</b><span>' + themes[c].stocks.length + '</span></div>';
             }
-            h += '</div>';
+            headHtml += '</div>';
+            headScroll.innerHTML = headHtml;
             // 汇总统计仅保留列头的涨停数，不再单独占三行（用户 2026-12-16 反馈）
+            var h = '';
             for (var d = 0; d < boardNums.length; d++) {
                 var num = boardNums[d];
                 var row = '<div class="zt-hot-row"><div class="zt-hot-cell zt-hot-label">'
@@ -4979,9 +5025,10 @@
             // 题材 ≤10 时列可收缩均分撑满表格（不出现横向滚动条）；>10 时保留 2.8rem 最小列宽，
             // 单元格溢出 100% 宽的行容器触发横向滚动（行本身不再按 min-content 撑开，避免首板行错位）。
             // 仅值变化时才写 style，避免 MutationObserver 观察到无谓的样式变更。
+            // 变量挂 panel（表头与表体的共同祖先），保证 sticky 表头与板数行列宽一致
             var cellMin = themes.length <= 10 ? '0' : '2.8rem';
-            if (pc.style.getPropertyValue('--zt-hot-cell-min') !== cellMin) {
-                pc.style.setProperty('--zt-hot-cell-min', cellMin);
+            if (panel.style.getPropertyValue('--zt-hot-cell-min') !== cellMin) {
+                panel.style.setProperty('--zt-hot-cell-min', cellMin);
             }
             pc.innerHTML = h;
 
@@ -5099,7 +5146,7 @@
             isActive: function () { return state.active; },
             onDateChange: onDateChange, setSort: setSort, setRise: setRise, setReason: setReason,
             parseHotBoardGroup: parseHotBoardGroup, sortHotThemes: sortHotThemes,
-            hotBoardNum: hotBoardNum, hotMaxBoard: hotMaxBoard,
+            hotBoardNum: hotBoardNum, hotMaxBoard: hotMaxBoard, hotTimeText: hotTimeText,
             diag: function () {
                 return { active: state.active, date: state.date, loading: state.loading,
                     themes: state.themes.length, sort: state.sortMode,
@@ -5113,6 +5160,7 @@
         sortHotThemes: ZtYesterdayHot.sortHotThemes,
         hotBoardNum: ZtYesterdayHot.hotBoardNum,
         hotMaxBoard: ZtYesterdayHot.hotMaxBoard,
+        hotTimeText: ZtYesterdayHot.hotTimeText,
         diag: ZtYesterdayHot.diag
     };
 

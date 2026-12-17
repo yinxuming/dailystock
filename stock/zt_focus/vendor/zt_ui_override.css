@@ -2112,7 +2112,10 @@ body.zt-ladder-route-active .zt-ladder-route-panel {
     display: block !important;
     width: 100%;
     margin-bottom: .2rem;
-    overflow: hidden;
+    /* v115：overflow 必须 visible——hidden 会成为 sticky 的滚动祖先，导致吸顶表头
+       .zt-hot-head-scroll 相对 panel 吸附（panel 不滚→表头随页面滚走=吸顶失效）。
+       横滚由表头/表体各自的 overflow-x:auto 承载，不会撑破本容器。 */
+    overflow: visible;
     border: 1px solid var(--zt-line-strong);
 }
 /* 与天梯同理：display:block!important 会盖掉内联 none，离场时用 hidden 兜底 */
@@ -2157,9 +2160,37 @@ body.zt-ladder-route-active .zt-ladder-route-panel {
     font-size: .22rem;
     color: #94a3b8;
 }
+/* 强制刷新按钮：原因复选框后；点击立即重拉接口，不受定时刷新间隔限制 */
+.zt-hot-refresh {
+    font-size: .22rem;
+    color: #e2e8f0;
+    background: rgba(239, 68, 68, .18);
+    border: 1px solid rgba(239, 68, 68, .55);
+    border-radius: .06rem;
+    padding: .05rem .16rem;
+    cursor: pointer;
+    user-select: none;
+}
+.zt-hot-refresh:hover {
+    background: rgba(239, 68, 68, .32);
+}
 .zt-hot-body {
     padding: .1rem .2rem .2rem;
 }
+/* 列头独立 sticky 横滚容器：随页面纵向滚动吸顶，top 由 adapter 的 watchHeadStickyTop
+   实测 fixed 层底缘动态写入（避开 vendor 吸顶层遮挡）；与 .zt-hot-scroll 双向同步 scrollLeft */
+.zt-hot-head-scroll {
+    position: sticky;
+    top: var(--zt-sticky-top, 95px);
+    z-index: 3;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    background: rgba(15, 23, 42, .98);
+}
+/* 吸顶表头隐藏横向滚动条（表体滚动条承载，两者 scrollLeft 同步） */
+.zt-hot-head-scroll::-webkit-scrollbar { display: none; }
+.zt-hot-head-scroll { scrollbar-width: none; }
 /* PC：题材按列铺开，横向可滚；首列板数行头吸左 */
 .zt-hot-scroll {
     overflow-x: auto;
@@ -2299,6 +2330,7 @@ body.zt-ladder-route-active .zt-ladder-route-panel {
 .zt-hot-mobile { display: none; }
 @media (max-width: 768px) {
     .zt-hot-scroll { display: none; }
+    .zt-hot-head-scroll { display: none; }  /* 移动端题材块无表头行 */
     .zt-hot-mobile { display: block; }
     .zt-hot-meta { margin-left: 0; width: 100%; }
     .zt-hot-theme-block {
