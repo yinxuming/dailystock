@@ -572,9 +572,9 @@ assert('v169 炸板池 11 列基线顺序正确（最新列必须存在，避免
     CODE.indexOf("open_limit_pool: ['199112', '10', '9001', '330323', '330324', '9002', '48', '1968584', '19', '3475914', '9003']") >= 0);
 
 // ---------- v170 tab 索引映射修复：冲刺涨停/炸板池池类型误判 ----------
-assert('v170/TODO92 三处同步函数统一走 activePoolFromTab（无残留 TAB_VALUES[activeIdx]）',
+assert('v170/TODO92 四处池类型判定统一走 activePoolFromTab（含 v193 hookUserList 回调）',
     CODE.indexOf('function activePoolFromTab() {') >= 0
-    && (CODE.match(/var pool = activePoolFromTab\(\);/g) || []).length === 3
+    && (CODE.match(/var pool = activePoolFromTab\(\);/g) || []).length === 4
     && CODE.indexOf('TAB_VALUES[activeIdx]') < 0
     && CODE.indexOf('var vIdx = activeIdx > 3 ? activeIdx - 2 : activeIdx;') >= 0);
 // 用桩 DOM 真实执行映射函数，验证各自建 tab 下标→原站池类型，避免只做字符串匹配
@@ -875,8 +875,8 @@ assert('TODO92 昨日热点面板 PC/移动端样式 + hidden 兜底 + 版本升
     && CSS.indexOf('.zt-hot-scroll') >= 0
     && CSS.indexOf('.zt-hot-theme-stocks') >= 0
     && /@media \(max-width: 768px\)[\s\S]*\.zt-hot-mobile\s*\{\s*display:\s*block/.test(CSS)
-    && CODE.indexOf('zt_ui_override.css?v=115') >= 0
-    && fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=192') >= 0);
+    && CODE.indexOf('zt_ui_override.css?v=117') >= 0
+    && fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=195') >= 0);
 
 // 2026-12-16 用户反馈昨日热点展示细节修复回归
 assert('昨日热点：股票名按涨幅阈值染色（>6% 红 / <-6% 绿）并写入名称类名',
@@ -945,6 +945,33 @@ assert('昨日热点：操作区尾部显示列表数据更新时间（HH:MM:SS�
     && CODE.indexOf("' · 更新 ' + hotTimeText(state.lastFetchAt)") >= 0
     && CODE.indexOf('state.lastFetchAt, themes]') >= 0
     && CODE.indexOf('hotTimeText: ZtYesterdayHot.hotTimeText') >= 0);
+
+// 2026-12-17 v193 连板池数据错乱：列头用连板池基线、数据实例清单/nowType 停留炸板池
+// （连板池第7/8列=330329几天几板/330325涨停形态，炸板池=48涨速/1968584换手率→显示百分比）
+assert('连板池清单守卫：可见实例同步 nowType=当前池（避免重拉旧池/initSort 按旧池重置）',
+    CODE.indexOf('if (typeof t.nowType === \'string\' && t.nowType !== pool) {') >= 0
+    && CODE.indexOf('t.nowType = pool;') >= 0
+    && CODE.indexOf('var typeFixed = false;') >= 0
+    && CODE.indexOf('if (typeFixed || listFixed) {') >= 0);
+
+assert('hookUserList 异步回调用 activePoolFromTab() 取池类型（不再用陈旧 inst.nowType）',
+    /function hookUserList\(inst\) \{[\s\S]*?var pool = activePoolFromTab\(\);[\s\S]*?落地清单偏离基线[\s\S]*?\n    \}/.test(CODE)
+    && CODE.indexOf('var pool = inst.nowType;') < 0);
+
+// 2026-12-17 v194 昨日热点 11 题材横滚出现两条横向滚动条，只保留表体一条
+assert('v194 昨日热点表头 overflow-x:hidden 只由表体承载唯一横向滚动条',
+    /\.zt-hot-head-scroll\s*\{[\s\S]*?overflow-x:\s*hidden[\s\S]*?\}/.test(CSS)
+    && /\.zt-hot-scroll\s*\{[\s\S]*?overflow-x:\s*auto[\s\S]*?\}/.test(CSS)
+    && /\.zt-hot-head-scroll::-webkit-scrollbar\s*\{[\s\S]*?width:\s*0[\s\S]*?height:\s*0/.test(CSS)
+    && CODE.indexOf('bindHotScrollSync(panel)') >= 0);
+
+// 2026-12-17 v195 真正根因：panel width:100%+border 无 border-box → 页面级 2px 横溢滚动条
+assert('v195 昨日热点面板 border-box 消除页面级横向溢出（第二个滚动条真正根因）',
+    /\.zt-hot-panel\s*\{[\s\S]*?box-sizing:\s*border-box[\s\S]*?border:\s*1px/.test(CSS)
+    && CODE.indexOf('zt_ui_override.css?v=117') >= 0);
+
+assert('v195 适配器版本已升级',
+    /zt_proxy_adapter\.js\?v=195/.test(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')));
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);

@@ -2111,6 +2111,10 @@ body.zt-ladder-route-active .zt-ladder-route-panel {
 .zt-hot-panel {
     display: block !important;
     width: 100%;
+    /* v117：必须 border-box——width:100% + border:1px 在 content-box 下总宽=100%+2px，
+       实测 1080 视口下 panel 宽 1082 撑出 documentElement 2px 横向溢出，产生页面级
+       第二条横向滚动条（用户反馈"两个滚动条"的真正根因，与表头容器无关）。 */
+    box-sizing: border-box;
     margin-bottom: .2rem;
     /* v115：overflow 必须 visible——hidden 会成为 sticky 的滚动祖先，导致吸顶表头
        .zt-hot-head-scroll 相对 panel 吸附（panel 不滚→表头随页面滚走=吸顶失效）。
@@ -2183,14 +2187,16 @@ body.zt-ladder-route-active .zt-ladder-route-panel {
     position: sticky;
     top: var(--zt-sticky-top, 95px);
     z-index: 3;
-    overflow-x: auto;
+    /* v116：表头改为 overflow-x:hidden——只由表体 .zt-hot-scroll 承载唯一可见横向滚动条。
+       此前 overflow-x:auto + 伪元素隐藏滚动条在部分浏览器仍渲染出第二条滚动条（11 题材横滚时可见）。
+       hidden 容器仍可被 JS 写入 scrollLeft，双向同步与吸顶对齐逻辑不变。 */
+    overflow-x: hidden;
     overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
     background: rgba(15, 23, 42, .98);
 }
-/* 吸顶表头隐藏横向滚动条（表体滚动条承载，两者 scrollLeft 同步） */
-.zt-hot-head-scroll::-webkit-scrollbar { display: none; }
-.zt-hot-head-scroll { scrollbar-width: none; }
+/* 防御：即便浏览器把 hidden 渲染出滚动条也不显示（表体滚动条承载，两者 scrollLeft 同步） */
+.zt-hot-head-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.zt-hot-head-scroll { scrollbar-width: none; -ms-overflow-style: none; }
 /* PC：题材按列铺开，横向可滚；首列板数行头吸左 */
 .zt-hot-scroll {
     overflow-x: auto;

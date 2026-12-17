@@ -453,7 +453,10 @@
             var p = origGet.apply(this, arguments);
             if (p && typeof p.then === 'function') {
                 p.then(function () {
-                    var pool = inst.nowType;
+                    // v193 修复：池类型以自建 tab 激活态为唯一真相。原用 inst.nowType，
+                    // 切池过渡期该值可能仍是上一池（如炸板池），会把已按连板池基线重置的
+                    // 数据实例清单改回炸板池（48 涨速/1968584 换手率），与列头实例错列。
+                    var pool = activePoolFromTab();
                     if (!POOL_BASE_FIELDS[pool]) return;
                     // 落地清单偏离基线 → 纠正（field 已按 initSort 重置后的基线组装，响应列序一致）
                     if (Array.isArray(inst.tabListNameRender)
@@ -500,11 +503,21 @@
             var visible = !el || !!(el.offsetWidth || el.offsetHeight
                 || (el.getClientRects && el.getClientRects().length));
             if (!visible) continue;
+            // v193 修复：切池时列头/数据实例的 nowType 可能停留在上一池。若不同步，
+            // getTableInitData 会重拉旧池数据、initSort 按旧池基线重置清单，与已按新池
+            // 重置的列头错位（连板池「几天几板」显示涨速、「涨停形态」显示换手率）。
+            var typeFixed = false;
+            if (typeof t.nowType === 'string' && t.nowType !== pool) {
+                t.nowType = pool;
+                typeFixed = true;
+            }
             hookUserList(t);
-            if (!resetListToBase(t, pool)) continue;
-            dbg('guard reset ' + pool + ' nowType=' + (t.nowType || '?')
-                + ' cur=' + t.tabListNameRender.join(',') + ' -> base=' + base.join(','));
-            if (!refetchInst && typeof t.getTableInitData === 'function') refetchInst = t;
+            var listFixed = resetListToBase(t, pool);
+            if (typeFixed || listFixed) {
+                dbg('guard reset ' + pool + ' nowType=' + (t.nowType || '?')
+                    + ' cur=' + t.tabListNameRender.join(',') + ' -> base=' + base.join(','));
+                if (!refetchInst && typeof t.getTableInitData === 'function') refetchInst = t;
+            }
         }
         if (refetchInst) {
             POOL_LIST_GUARD_AT = Date.now();
@@ -3984,7 +3997,7 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=115';  // TODO92：昨日热点面板 PC/移动端样式（v115 列头吸顶/刷新按钮/更新时间/panel overflow 修复）
+        link.href = 'vendor/zt_ui_override.css?v=117';  // TODO92：昨日热点面板 PC/移动端样式（v117 panel border-box 消除页面级 2px 横溢；v116 表头 overflow-x:hidden；v115 列头吸顶/刷新按钮/更新时间/panel overflow 修复）
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
