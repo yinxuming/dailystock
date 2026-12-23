@@ -3997,7 +3997,7 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=117';  // TODO92：昨日热点面板 PC/移动端样式（v117 panel border-box 消除页面级 2px 横溢；v116 表头 overflow-x:hidden；v115 列头吸顶/刷新按钮/更新时间/panel overflow 修复）
+        link.href = 'vendor/zt_ui_override.css?v=118';  // TODO92/93：昨日热点面板 + 题材涨停日期榜最新涨幅（v118 弹窗加宽/工具行/单行刷新图标；v117 panel border-box 消除页面级 2px 横溢；v116 表头 overflow-x:hidden）
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -4932,6 +4932,28 @@
         }
 
         /**
+         * TODO93：按指定涨停日期拉取 board_group_data，返回 code→rise 最新涨幅映射。
+         * 与昨日热点共用 classifyUrl / parseHotBoardGroup，保证接口与涨幅口径完全一致；
+         * 供题材涨停日期榜（ZtTrack）刷新各行股票最新涨幅。
+         */
+        function fetchRiseMap(date) {
+            if (typeof ZtLadder.getJson !== 'function') return Promise.resolve(null);
+            return ZtLadder.getJson(classifyUrl(date) + '&_=' + Date.now()).then(function (resp) {
+                var themes = parseHotBoardGroup(resp);
+                var map = Object.create(null);
+                for (var i = 0; i < themes.length; i++) {
+                    var stocks = themes[i].stocks || [];
+                    for (var j = 0; j < stocks.length; j++) {
+                        var s = stocks[j];
+                        var n = Number(s.rise);
+                        if (s.code && isFinite(n)) map[s.code] = n;
+                    }
+                }
+                return map;
+            });
+        }
+
+        /**
          * 渲染面板：PC 题材按列 + 板数行头 / 移动端题材块；签名不变跳过 DOM 写入防 Observer 重入。
          * 主流程：排序题材 → 汇总板数集合 → 生成表头/汇总行/板数行 → 生成移动端块 → 写入。
          */
@@ -5155,11 +5177,12 @@
         startAutoRefresh();
 
         return {
-            activate: activate, hide: hide, sync: sync, load: load,
+            activate: activate, hide: hide, sync: sync, load: load, fetchRiseMap: fetchRiseMap,
             isActive: function () { return state.active; },
             onDateChange: onDateChange, setSort: setSort, setRise: setRise, setReason: setReason,
             parseHotBoardGroup: parseHotBoardGroup, sortHotThemes: sortHotThemes,
             hotBoardNum: hotBoardNum, hotMaxBoard: hotMaxBoard, hotTimeText: hotTimeText,
+            riseText: riseText,
             diag: function () {
                 return { active: state.active, date: state.date, loading: state.loading,
                     themes: state.themes.length, sort: state.sortMode,
@@ -5518,10 +5541,30 @@ var ZtTrack = (function () {
     }
 
     /** ===== TODO88：题材涨停日期榜弹窗（复用设置弹窗遮罩/对话框样式） ===== */
+    var HIST_RISE_KEY = 'zt_history_rise_v1';      // TODO93 最新涨幅复选框（默认不勾选）
+    var HIST_RISE_N_KEY = 'zt_history_rise_n_v1';  // TODO93 刷新前 N 个涨停日期（默认 3）
+    var HIST_RISE_AUTO_KEY = 'zt_history_rise_auto_v1';  // TODO93 自动刷新复选框（默认不勾选）
+    var HIST_RISE_N_DEFAULT = 3;
+    var HIST_RISE_CHECK_MS = 10000;               // 自动刷新判定周期（同 REFRESH_CHECK_MS）
     var histSortKey = 'date';      // date=日期 / num=涨停数
     var histSortDesc = true;       // 默认按日期降序
     var histGroupName = '';        // 弹窗当前展示的题材名
-    /** 弹窗 DOM 幂等创建；表头点击排序、遮罩/× 关闭 */
+    // TODO93 最新涨幅状态（localStorage 持久化；riseData[YYYYMMDD] = {code: rise}）
+    var histRiseOn = false;
+    var histRiseAuto = false;
+    var histRiseN = HIST_RISE_N_DEFAULT;
+    var histRiseData = Object.create(null);
+    var histRiseTs = 0;            // 最近一次涨幅刷新时间戳（HH:MM:SS 显示）
+    var histRiseAutoAt = 0;        // 最近一次自动刷新触发时间（按设置间隔节流）
+    var histRiseBusy = Object.create(null);  // 单日期在途请求去重
+    try {
+        histRiseOn = localStorage.getItem(HIST_RISE_KEY) === '1';
+        histRiseAuto = localStorage.getItem(HIST_RISE_AUTO_KEY) === '1';
+        var rn = parseInt(localStorage.getItem(HIST_RISE_N_KEY), 10);
+        if (isFinite(rn)) histRiseN = Math.max(1, Math.min(20, rn));
+    } catch (eIgn) { /* 存储不可用则用默认值 */ }
+
+    /** 弹窗 DOM 幂等创建；表头点击排序、遮罩/× 关闭、最新涨幅工具行与单行刷新委托 */
     function ensureHistoryDialog() {
         if (document.getElementById('ztHistoryMask')) return;
         var mask = document.createElement('div');
@@ -5532,6 +5575,12 @@ var ZtTrack = (function () {
         box.innerHTML = '<div class="zt-filter-dialog zt-history-dialog">'
             + '<div class="zt-fd-head"><span class="zt-history-title">题材涨停日期榜</span>'
             + '<span class="zt-fd-x" title="关闭">×</span></div>'
+            + '<div class="zt-history-toolbar">'
+            + '<label class="zt-history-check"><input type="checkbox" data-hrise>最新涨幅</label>'
+            + '<span class="zt-hrise-controls">'
+            + '刷新前 <input type="number" class="zt-hrise-n" data-hrise-n min="1" max="20" value="' + histRiseN + '"> 个涨停日期'
+            + '<label class="zt-history-check"><input type="checkbox" data-hrise-auto>自动刷新</label>'
+            + '<span class="zt-hrise-meta"></span></span></div>'
             + '<div class="zt-history-head">'
             + '<div data-hsort="date">涨停日期</div><div data-hsort="num">涨停股票数</div>'
             + '<div class="zt-history-names">股票列表</div></div>'
@@ -5540,6 +5589,14 @@ var ZtTrack = (function () {
             + '</div>';
         mask.appendChild(box.firstChild);
         document.body.appendChild(mask);
+        // 回填复选框状态
+        var riseCb = mask.querySelector('[data-hrise]');
+        var autoCb = mask.querySelector('[data-hrise-auto]');
+        var nInput = mask.querySelector('[data-hrise-n]');
+        if (riseCb) riseCb.checked = histRiseOn;
+        if (autoCb) autoCb.checked = histRiseAuto;
+        if (nInput) nInput.value = histRiseN;
+        syncHistoryToolbar(mask);
         mask.querySelector('.zt-history-close').addEventListener('click', function () { mask.style.display = 'none'; });
         mask.querySelector('.zt-fd-x').addEventListener('click', function () { mask.style.display = 'none'; });
         mask.addEventListener('click', function (e) { if (e.target === mask) mask.style.display = 'none'; });
@@ -5550,12 +5607,111 @@ var ZtTrack = (function () {
             if (histSortKey === k) histSortDesc = !histSortDesc;
             else { histSortKey = k; histSortDesc = true; }
             renderHistoryDialog();
+            if (histRiseOn) refreshHistoryTopNRises(true);
+        });
+        // 工具行：最新涨幅 / N / 自动刷新复选框变更
+        mask.addEventListener('change', function (e) {
+            var t = e.target;
+            if (!t || !t.getAttribute) return;
+            if (t.getAttribute('data-hrise') !== null) {
+                histRiseOn = !!t.checked;
+                try { localStorage.setItem(HIST_RISE_KEY, histRiseOn ? '1' : '0'); } catch (eIgn) {}
+                syncHistoryToolbar(mask);
+                renderHistoryDialog();
+                if (histRiseOn) refreshHistoryTopNRises(true);
+            } else if (t.getAttribute('data-hrise-auto') !== null) {
+                histRiseAuto = !!t.checked;
+                try { localStorage.setItem(HIST_RISE_AUTO_KEY, histRiseAuto ? '1' : '0'); } catch (eIgn) {}
+                histRiseAutoAt = 0;  // 勾选后立即允许一次刷新判定
+            } else if (t.getAttribute('data-hrise-n') !== null) {
+                var v = parseInt(t.value, 10);
+                histRiseN = isFinite(v) ? Math.max(1, Math.min(20, v)) : HIST_RISE_N_DEFAULT;
+                t.value = histRiseN;
+                try { localStorage.setItem(HIST_RISE_N_KEY, String(histRiseN)); } catch (eIgn) {}
+                if (histRiseOn) refreshHistoryTopNRises(true);
+            }
+        });
+        // 单行刷新图标：点击仅重拉该涨停日期的最新涨幅
+        mask.addEventListener('click', function (e) {
+            var btn = e.target.closest && e.target.closest('.zt-history-rise-refresh');
+            if (!btn) return;
+            e.stopPropagation();
+            refreshHistoryDateRise(btn.getAttribute('data-hrise-date'));
         });
         mask.__ztOpen = function (groupName) {
             histGroupName = groupName;
+            syncHistoryToolbar(mask);
             renderHistoryDialog();
             mask.style.display = 'flex';
+            if (histRiseOn) refreshHistoryTopNRises(true);
         };
+        startHistoryRiseAutoRefresh();
+    }
+    /** 同步工具行显隐与更新时间显示 */
+    function syncHistoryToolbar(mask) {
+        var controls = mask.querySelector('.zt-hrise-controls');
+        var meta = mask.querySelector('.zt-hrise-meta');
+        if (controls) controls.style.display = histRiseOn ? '' : 'none';
+        if (meta) {
+            var hot = window.__ZT_HOT__;
+            meta.textContent = histRiseTs && hot
+                ? '· 涨幅更新 ' + hot.hotTimeText(histRiseTs) : '';
+        }
+    }
+    /** 按当前排序取日期榜前 N 行日期（供批量刷新，复用 renderHistoryDialog 的排序口径） */
+    function historySortedRows() {
+        var group = null;
+        for (var i = 0; i < groups.length; i++) {
+            if (groups[i].name === histGroupName) { group = groups[i]; break; }
+        }
+        var rows = ((group && group.history) || []).slice();
+        rows.sort(function (a, b) {
+            var av = histSortKey === 'num' ? (Array.isArray(a[1]) ? a[1].length : 0) : Number(a[0]);
+            var bv = histSortKey === 'num' ? (Array.isArray(b[1]) ? b[1].length : 0) : Number(b[0]);
+            var d = av - bv;
+            return histSortDesc ? -d : d;
+        });
+        return rows;
+    }
+    /** 拉取单个涨停日期的最新涨幅映射（复用昨日热点 fetchRiseMap），完成后重渲染弹窗 */
+    function refreshHistoryDateRise(date) {
+        var hot = window.__ZT_HOT__;
+        if (!hot || typeof hot.fetchRiseMap !== 'function' || !date || histRiseBusy[date]) return;
+        histRiseBusy[date] = true;
+        hot.fetchRiseMap(date).then(function (map) {
+            delete histRiseBusy[date];
+            if (map) { histRiseData[date] = map; histRiseTs = Date.now(); }
+            renderHistoryDialog();
+        }).catch(function () {
+            delete histRiseBusy[date];
+        });
+    }
+    /** 对当前排序前 N 行日期批量拉取最新涨幅 */
+    function refreshHistoryTopNRises(force) {
+        var hot = window.__ZT_HOT__;
+        if (!hot || typeof hot.fetchRiseMap !== 'function') return;
+        var rows = historySortedRows();
+        var n = Math.max(1, Math.min(20, histRiseN));
+        for (var i = 0; i < rows.length && i < n; i++) {
+            var date = String(rows[i][0]);
+            if (!force && histRiseData[date]) continue;
+            refreshHistoryDateRise(date);
+        }
+    }
+    /** TODO93 自动刷新：弹窗打开 + 页面可见 + 勾选最新涨幅/自动刷新 + 达到设置间隔时重拉前 N 行 */
+    function startHistoryRiseAutoRefresh() {
+        if (typeof window.setInterval !== 'function') return;
+        window.setInterval(function () {
+            if (!histRiseOn || !histRiseAuto) return;
+            var mask = document.getElementById('ztHistoryMask');
+            if (!mask || mask.style.display === 'none' || document.visibilityState !== 'visible') return;
+            var settings = window.__ZT_SETTINGS__ ? window.__ZT_SETTINGS__() : null;
+            if (!settings || !settings.refreshEnabled) return;
+            var sec = settings.intervalSec > 0 ? settings.intervalSec : 30;
+            if (Date.now() - histRiseAutoAt < sec * 1000) return;
+            histRiseAutoAt = Date.now();
+            refreshHistoryTopNRises(true);
+        }, HIST_RISE_CHECK_MS);
     }
     /** 代码列表转股票名称（顿号分隔）：查 latest_zt_stock.json 的 stocks[code][0]，
      *  缓存未收录该代码时回退显示代码本身，保证每日列表始终可读。 */
@@ -5597,16 +5753,23 @@ var ZtTrack = (function () {
         for (var k = 0; k < Math.min(topN, ranked.length); k++) hot[ranked[k]] = 1;
         return hot;
     }
-    /** 股票列表 HTML：高频股票名红色显示，其余正常；顿号分隔且保持接口原顺序 */
-    function historyNamesHtml(codes, hot) {
+    /** 股票列表 HTML：高频股票名红色显示，其余正常；顿号分隔且保持接口原顺序。
+     *  TODO93：riseMap 存在时（勾选最新涨幅），每只股票名后附最新涨幅（同昨日热点 riseText/样式）。 */
+    function historyNamesHtml(codes, hot, riseMap) {
         var arr = Array.isArray(codes) ? codes : [];
+        var hotApi = window.__ZT_HOT__;
         var parts = [];
         for (var i = 0; i < arr.length; i++) {
             var code = String(arr[i] || '');
             var rec = (stocks || {})[code];
             var name = esc(rec && rec[0] ? String(rec[0]) : code);
-            parts.push(hot && hot[code]
-                ? '<span class="zt-history-hot">' + name + '</span>' : name);
+            var label = hot && hot[code]
+                ? '<span class="zt-history-hot">' + name + '</span>' : name;
+            if (riseMap && hotApi && typeof hotApi.riseText === 'function') {
+                var rt = hotApi.riseText(riseMap[code]);
+                if (rt.text) label += '<em class="zt-hot-rise ' + rt.cls + '">&nbsp;' + rt.text + '</em>';
+            }
+            parts.push(label);
         }
         return parts.join('、');
     }
@@ -5625,22 +5788,24 @@ var ZtTrack = (function () {
             var k = head[j].getAttribute('data-hsort');
             head[j].className = (k === histSortKey) ? (histSortDesc ? 'on down' : 'on up') : '';
         }
-        var rows = ((group && group.history) || []).slice();
+        var rows = historySortedRows();
         // TODO88.1：高频股票按原始列表顺序统计（不受弹窗排序影响）
         var hotCodes = historyHotCodes((group && group.history) || []);
-        rows.sort(function (a, b) {
-            var av = histSortKey === 'num' ? (Array.isArray(a[1]) ? a[1].length : 0) : Number(a[0]);
-            var bv = histSortKey === 'num' ? (Array.isArray(b[1]) ? b[1].length : 0) : Number(b[0]);
-            var d = av - bv;
-            return histSortDesc ? -d : d;
-        });
+        syncHistoryToolbar(mask);
         mask.querySelector('.zt-history-body').innerHTML = rows.length
             ? rows.map(function (r) {
+                var date = String(r[0]);
                 var codes = Array.isArray(r[1]) ? r[1] : [];
-                return '<div class="zt-history-row"><div>' + esc(String(r[0])) + '</div>'
+                // TODO93：勾选最新涨幅时，日期列末尾加单行刷新图标；股票名后附当日最新涨幅
+                var dateCell = esc(date)
+                    + (histRiseOn
+                        ? '<button type="button" class="zt-history-rise-refresh"'
+                          + ' data-hrise-date="' + esc(date) + '" title="刷新该日期最新涨幅">⟳</button>'
+                        : '');
+                return '<div class="zt-history-row"><div>' + dateCell + '</div>'
                     + '<div>' + codes.length + '</div>'
                     + '<div class="zt-history-names" title="' + esc(historyNames(codes)) + '">'
-                    + historyNamesHtml(codes, hotCodes) + '</div></div>';
+                    + historyNamesHtml(codes, hotCodes, histRiseOn ? histRiseData[date] : null) + '</div></div>';
             }).join('')
             : '<div class="zt-history-empty">该题材暂无涨停日期数据（需重新全量生成题材缓存）</div>';
     }

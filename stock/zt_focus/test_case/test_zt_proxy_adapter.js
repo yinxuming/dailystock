@@ -27,6 +27,7 @@ const ctx = {
         documentElement: {},
         addEventListener: function () {},
         createElement: function () { return { textContent: '', style: {} }; },
+        querySelector: function () { return null; },
         querySelectorAll: function () { return []; },
         head: { appendChild: function () {} },
         body: { classList: { add: function () {} } }

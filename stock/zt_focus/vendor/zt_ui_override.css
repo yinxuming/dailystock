@@ -1250,8 +1250,8 @@ body.zt-fenshi-open .zt-mini-strip {
 .zt-track-history-btn:hover { background: #334155; color: #bfdbfe; }
 /* TODO88 日期榜弹窗（复用 .zt-filter-mask 遮罩；覆盖 .zt-filter-dialog 白底为暗色主题） */
 .zt-history-dialog {
-    /* v167：PC 下股票列表需完整显示，弹窗加宽至 14rem（窄屏仍不超 94vw） */
-    width: 14rem;
+    /* v118/TODO93：勾选最新涨幅后股票名后附涨幅，弹窗加宽至 18rem（窄屏仍不超 94vw） */
+    width: 18rem;
     max-width: 94vw;
     background: #1e293b;
     border: 1px solid #475569;
@@ -1261,10 +1261,50 @@ body.zt-fenshi-open .zt-mini-strip {
 .zt-history-dialog .zt-fd-foot { border-top-color: #334155; }
 .zt-history-dialog .zt-fd-clear { background: #334155; color: #e2e8f0; border-color: #475569; }
 .zt-history-title { font-size: .28rem; font-weight: 600; }
+/* TODO93 最新涨幅工具行：复选框 + 刷新前 N 个日期 + 自动刷新 + 更新时间 */
+.zt-history-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .18rem;
+    padding: .1rem .2rem;
+    font-size: .21rem;
+    color: #cbd5e1;
+    border-bottom: 1px solid #334155;
+    background: rgba(15, 23, 42, .4);
+}
+.zt-history-check { display: inline-flex; align-items: center; gap: .06rem; cursor: pointer; }
+.zt-history-check input { accent-color: #3b82f6; margin: 0; cursor: pointer; }
+.zt-hrise-controls { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .12rem; }
+.zt-hrise-n {
+    width: .7rem;
+    padding: .02rem .06rem;
+    font-size: .21rem;
+    color: #e2e8f0;
+    background: #0f172a;
+    border: 1px solid #475569;
+    border-radius: .04rem;
+    text-align: center;
+}
+.zt-hrise-meta { color: #64748b; font-size: .19rem; }
+/* TODO93 单行刷新图标（日期列末尾）：点击重拉该日期最新涨幅 */
+.zt-history-rise-refresh {
+    margin-left: .06rem;
+    padding: 0 .04rem;
+    font-size: .22rem;
+    line-height: 1.2;
+    color: #60a5fa;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: .04rem;
+    cursor: pointer;
+    vertical-align: middle;
+}
+.zt-history-rise-refresh:hover { background: #334155; color: #bfdbfe; border-color: #475569; }
 /* v166：日期榜三列（日期/涨停数/股票列表），股票列表完整换行显示，弹窗只保留竖向滚动条 */
 .zt-history-head, .zt-history-row {
     display: grid;
-    grid-template-columns: 1.3rem .8rem minmax(0, 1fr);
+    grid-template-columns: 1.7rem .8rem minmax(0, 1fr);
     align-items: center;
     font-size: .23rem;
     padding: .12rem .2rem;
@@ -1277,7 +1317,9 @@ body.zt-fenshi-open .zt-mini-strip {
 .zt-history-names { overflow: visible; text-overflow: clip; white-space: normal; word-break: break-all; }
 /* TODO88.1：每个日期列表中出现次数最高的前5只股票红色显示 */
 .zt-history-hot { color: #f87171 !important; font-weight: 600; }
-.zt-history-body { max-height: 6rem; overflow-y: auto; overflow-x: hidden; }
+.zt-history-names .zt-hot-rise { font-weight: 400; }
+/* TODO93：勾选最新涨幅后行更高、内容更多，body 上限从 6rem 增至 9rem */
+.zt-history-body { max-height: 9rem; overflow-y: auto; overflow-x: hidden; }
 .zt-history-row { border-bottom: 1px solid #1e293b; }
 .zt-history-row:nth-child(even) { background: rgba(51, 65, 85, .3); }
 .zt-history-empty { padding: .4rem; text-align: center; color: #94a3b8; font-size: .23rem; }

@@ -442,7 +442,7 @@ assert('v164 日期榜新增股票列表列：按 code 查名称顿号分隔，�
     && CODE.indexOf("return names.join('、');") >= 0
     && CODE.indexOf("'<div class=\"zt-history-names\">股票列表</div></div>'") >= 0
     && CODE.indexOf("codes.length + '</div>'") >= 0
-    && /grid-template-columns:\s*1\.3rem\s+\.8rem\s+minmax\(0,\s*1fr\)/.test(CSS));
+    && /grid-template-columns:\s*1\.7rem\s+\.8rem\s+minmax\(0,\s*1fr\)/.test(CSS));
 assert('标题行不显示 dbg 调试信息；题材最新日期/数量取 h[0] 代码列表长度（缓存不再存 d/n）',
     CODE.indexOf('dbg[s=') < 0
     && CODE.indexOf('latest[0] || (entry && entry.d) || 0') >= 0
@@ -477,7 +477,7 @@ assert('TODO87 自建日期条替换原站组件：隐藏原站 date-picker + �
 
 // ---------- v166 TODO89 日期榜弹窗 / 时间提示 / 空池降级 ----------
 assert('TODO89 日期榜弹窗加宽 + 股票列表完整换行 + 仅纵向滚动',
-    /\.zt-history-dialog\s*\{[\s\S]{0,160}width:\s*14rem[\s\S]{0,80}max-width:\s*94vw/.test(CSS)
+    /\.zt-history-dialog\s*\{[\s\S]{0,160}width:\s*18rem[\s\S]{0,80}max-width:\s*94vw/.test(CSS)
     && /\.zt-history-names\s*\{[^}]*white-space:\s*normal[^}]*word-break:\s*break-all/.test(CSS)
     && /\.zt-history-body\s*\{[^}]*overflow-y:\s*auto[^}]*overflow-x:\s*hidden/.test(CSS));
 assert('TODO89 三列 hover title + 点击 tip（移动端）绑定完整',
@@ -541,7 +541,7 @@ assert('TODO88.1 高频前5股票统计（次数降序，同次数按首次出�
     && hotHtml167.indexOf('<span class="zt-history-hot">000001</span>') >= 0
     && hotHtml167.indexOf('000006') >= 0
     && hotHtml167.indexOf('<span class="zt-history-hot">000006') < 0
-    && CODE.indexOf('historyNamesHtml(codes, hotCodes)') >= 0
+    && CODE.indexOf('historyNamesHtml(codes, hotCodes, histRiseOn ? histRiseData[date] : null)') >= 0
     && CSS.indexOf('.zt-history-hot { color: #f87171 !important; font-weight: 600; }') >= 0);
 
 // ---------- v168 日期榜红字前N可在涨停聚焦设置弹窗调整 ----------
@@ -875,8 +875,8 @@ assert('TODO92 昨日热点面板 PC/移动端样式 + hidden 兜底 + 版本升
     && CSS.indexOf('.zt-hot-scroll') >= 0
     && CSS.indexOf('.zt-hot-theme-stocks') >= 0
     && /@media \(max-width: 768px\)[\s\S]*\.zt-hot-mobile\s*\{\s*display:\s*block/.test(CSS)
-    && CODE.indexOf('zt_ui_override.css?v=117') >= 0
-    && fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=195') >= 0);
+    && CODE.indexOf('zt_ui_override.css?v=118') >= 0
+    && fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').indexOf('zt_proxy_adapter.js?v=196') >= 0);
 
 // 2026-12-16 用户反馈昨日热点展示细节修复回归
 assert('昨日热点：股票名按涨幅阈值染色（>6% 红 / <-6% 绿）并写入名称类名',
@@ -968,10 +968,52 @@ assert('v194 昨日热点表头 overflow-x:hidden 只由表体承载唯一横向
 // 2026-12-17 v195 真正根因：panel width:100%+border 无 border-box → 页面级 2px 横溢滚动条
 assert('v195 昨日热点面板 border-box 消除页面级横向溢出（第二个滚动条真正根因）',
     /\.zt-hot-panel\s*\{[\s\S]*?box-sizing:\s*border-box[\s\S]*?border:\s*1px/.test(CSS)
-    && CODE.indexOf('zt_ui_override.css?v=117') >= 0);
+    && CODE.indexOf('zt_ui_override.css?v=118') >= 0);
 
 assert('v195 适配器版本已升级',
-    /zt_proxy_adapter\.js\?v=195/.test(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')));
+    /zt_proxy_adapter\.js\?v=196/.test(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')));
+
+// 2026-12-23 TODO93 题材涨停日期榜增加最新涨幅（v196 / css v118）
+assert('TODO93 弹窗工具行：最新涨幅默认不勾选 + 前N默认3 + 自动刷新默认不勾选',
+    CODE.indexOf("HIST_RISE_KEY = 'zt_history_rise_v1'") >= 0
+    && CODE.indexOf('var HIST_RISE_N_DEFAULT = 3;') >= 0
+    && CODE.indexOf("HIST_RISE_AUTO_KEY = 'zt_history_rise_auto_v1'") >= 0
+    && CODE.indexOf('var histRiseOn = false;') >= 0
+    && CODE.indexOf('var histRiseAuto = false;') >= 0
+    && CODE.indexOf('data-hrise>最新涨幅') >= 0
+    && CODE.indexOf('data-hrise-n min="1" max="20"') >= 0
+    && CODE.indexOf('data-hrise-auto>自动刷新') >= 0);
+
+assert('TODO93 复用昨日热点接口解析 code→rise 映射（fetchRiseMap + riseText 导出）',
+    CODE.indexOf('function fetchRiseMap(date)') >= 0
+    && CODE.indexOf('fetchRiseMap: fetchRiseMap') >= 0
+    && CODE.indexOf('riseText: riseText') >= 0
+    && CODE.indexOf('riseMap && hotApi && typeof hotApi.riseText') >= 0
+    && /<em class="zt-hot-rise ' \+ rt\.cls \+ '">/.test(CODE));
+
+assert('TODO93 单行刷新图标 + 自动刷新按设置间隔对前 N 行日期重拉',
+    CODE.indexOf('class="zt-history-rise-refresh"') >= 0
+    && CODE.indexOf('data-hrise-date=') >= 0
+    && CODE.indexOf('function refreshHistoryDateRise(date)') >= 0
+    && CODE.indexOf('function refreshHistoryTopNRises(force)') >= 0
+    && CODE.indexOf('function startHistoryRiseAutoRefresh()') >= 0
+    && CODE.indexOf("window.__ZT_SETTINGS__()") >= 0
+    && CODE.indexOf('refreshHistoryTopNRises(true);') >= 0);
+
+assert('TODO93 弹窗加宽至 18rem + 工具行/刷新图标样式',
+    /\.zt-history-dialog\s*\{[\s\S]{0,160}width:\s*18rem/.test(CSS)
+    && /\.zt-history-toolbar\s*\{/.test(CSS)
+    && /\.zt-history-rise-refresh\s*\{/.test(CSS)
+    && /\.zt-history-body\s*\{[^}]*max-height:\s*9rem/.test(CSS));
+
+// 行为测试：勾选最新涨幅后股票名后附涨幅（复用 __ZT_HOT__.riseText 格式与 .zt-hot-rise 类）
+const riseHtml93 = TRACK.historyNamesHtml(['000001', '000006'], null, { '000001': 5.2, '000006': -3.1 });
+assert('TODO93 行为：带涨幅映射时股票名后附 +5.20% / -3.10% 且带红涨绿跌类名',
+    riseHtml93.indexOf('000001<em class="zt-hot-rise up">&nbsp;+5.20%</em>') >= 0
+    && riseHtml93.indexOf('000006<em class="zt-hot-rise down">&nbsp;-3.10%</em>') >= 0);
+const plainHtml93 = TRACK.historyNamesHtml(['000001'], null, null);
+assert('TODO93 行为：未勾选涨幅（无 riseMap）时不附涨幅标签',
+    plainHtml93.indexOf('zt-hot-rise') < 0);
 
 console.log('\n' + passed + ' PASS, ' + failed + ' FAIL');
 process.exit(failed ? 1 : 0);
