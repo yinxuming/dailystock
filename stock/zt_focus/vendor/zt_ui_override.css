@@ -1276,17 +1276,20 @@ body.zt-fenshi-open .zt-mini-strip {
 .zt-history-check { display: inline-flex; align-items: center; gap: .06rem; cursor: pointer; }
 .zt-history-check input { accent-color: #3b82f6; margin: 0; cursor: pointer; }
 .zt-hrise-controls { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .12rem; }
-.zt-hrise-n {
-    width: .7rem;
-    padding: .02rem .06rem;
-    font-size: .21rem;
-    color: #e2e8f0;
-    background: #0f172a;
-    border: 1px solid #475569;
-    border-radius: .04rem;
-    text-align: center;
-}
 .zt-hrise-meta { color: #64748b; font-size: .19rem; }
+/* TODO93：日期列前复选框（仅勾选最新涨幅时出现），表头全选 + 每行选中 */
+.zt-history-sel, .zt-history-sel-head {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.zt-history-sel input, .zt-history-sel-head input {
+    accent-color: #3b82f6;
+    margin: 0;
+    cursor: pointer;
+}
+.zt-history-head .zt-history-sel-head { display: none; }
+.zt-history-dialog.rise-on .zt-history-head .zt-history-sel-head { display: flex; }
 /* TODO93 单行刷新图标（日期列末尾）：点击重拉该日期最新涨幅 */
 .zt-history-rise-refresh {
     margin-left: .06rem;
@@ -1308,6 +1311,11 @@ body.zt-fenshi-open .zt-mini-strip {
     align-items: center;
     font-size: .23rem;
     padding: .12rem .2rem;
+}
+/* TODO93：勾选最新涨幅后首列出现日期复选框，网格改为 4 列 */
+.zt-history-dialog.rise-on .zt-history-head,
+.zt-history-dialog.rise-on .zt-history-row {
+    grid-template-columns: .45rem 1.7rem .8rem minmax(0, 1fr);
 }
 .zt-history-head { color: #94a3b8; border-bottom: 1px solid #334155; }
 .zt-history-head div { cursor: pointer; }
