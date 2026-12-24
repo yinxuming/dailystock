@@ -1177,7 +1177,8 @@
             try { localStorage.removeItem(getIntradayCacheKey(type, date)); } catch (e) { /* 无存储权限时忽略 */ }
         });
         Object.keys(intradayMissingDates).forEach(function (k) { delete intradayMissingDates[k]; });
-        if (window.EastMoneyAPI && EastMoneyAPI._breakerUntil) EastMoneyAPI._breakerUntil = 0;
+        // 2026-12-24：重置全局+域名级熔断（resetCircuit），避免被域名冷却挡住当日实时数据
+        if (window.EastMoneyAPI) EastMoneyAPI.resetCircuit();
         console.log('手动刷新：已失效当日缓存与API熔断，强制重试一次');
         return loadData(true);
     }

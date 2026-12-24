@@ -1325,6 +1325,8 @@ body.zt-fenshi-open .zt-mini-strip {
 .zt-history-names { overflow: visible; text-overflow: clip; white-space: normal; word-break: break-all; }
 /* TODO88.1：每个日期列表中出现次数最高的前5只股票红色显示 */
 .zt-history-hot { color: #f87171 !important; font-weight: 600; }
+/* v200：股票名 hover/点击显示涨停原因（title 原生提示 + data-tip 点击弹层） */
+.zt-history-name { cursor: help; }
 .zt-history-names .zt-hot-rise { font-weight: 400; }
 /* TODO93：勾选最新涨幅后行更高、内容更多，body 上限从 6rem 增至 9rem */
 .zt-history-body { max-height: 9rem; overflow-y: auto; overflow-x: hidden; }

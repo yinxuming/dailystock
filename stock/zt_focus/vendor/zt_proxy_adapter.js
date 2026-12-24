@@ -586,10 +586,16 @@
     var REFRESH_OTHER_GAP = 120000;
     /** 信号检查循环周期 */
     var REFRESH_CHECK_MS = 10000;
-    /** TODO75 设置存储 key：{refreshEnabled:0|1, intervalSec:数字, warnPollSec:数字, historyTopN:数字} */
+    /** TODO75 设置存储 key：{refreshEnabled:0|1, intervalSec:数字, warnPollSec:数字,
+     *  historyRecent:数字(最近N次日期,0=全部), historyTopN:数字(龙头股前N只)} */
     var REFRESH_SETTINGS_KEY = 'zt_focus_settings_v1';
-    /** TODO88.1 日期榜高频股票红字数量默认值/上下限（可在设置弹窗调整） */
-    var HISTORY_TOP_N_DEFAULT = 5;
+    /** TODO88.1 / TODO94 龙头股标红参数（可在设置弹窗调整）：
+     *  historyRecent=统计最近 N 次题材涨停日期（0=不限制统计全部，默认20）；
+     *  historyTopN=取前 N 只高频股票标红（默认7，定义为龙头股） */
+    var HISTORY_RECENT_DEFAULT = 20;
+    var HISTORY_RECENT_MIN = 0;
+    var HISTORY_RECENT_MAX = 999;
+    var HISTORY_TOP_N_DEFAULT = 7;
     var HISTORY_TOP_N_MIN = 1;
     var HISTORY_TOP_N_MAX = 20;
 
@@ -598,24 +604,29 @@
     var lastConsumedChangeAt = 0;   // 最近一次已消费（已触发刷新）的变化时间
     var lastRefreshAt = 0;
 
-    /** 读取设置（每轮循环读取，解析失败/缺省回退：开启 + 30 秒最小间隔 + 预警轮询 5 秒 + 红字前5） */
+    /** 读取设置（每轮循环读取，解析失败/缺省回退：开启 + 30 秒最小间隔 + 预警轮询 5 秒
+     *  + 龙头股统计最近20次日期 + 红字前7只） */
     function getRefreshSettings() {
         var def = {
             refreshEnabled: 1, intervalSec: 30, warnPollSec: 5,
-            historyTopN: HISTORY_TOP_N_DEFAULT
+            historyRecent: HISTORY_RECENT_DEFAULT, historyTopN: HISTORY_TOP_N_DEFAULT
         };
         try {
             var raw = localStorage.getItem(REFRESH_SETTINGS_KEY);
             if (!raw) return def;
             var parsed = JSON.parse(raw);
             if (!parsed || typeof parsed !== 'object') return def;
+            var recent = parseInt(parsed.historyRecent, 10);
             var topN = parseInt(parsed.historyTopN, 10);
             return {
                 refreshEnabled: parsed.refreshEnabled === 0 ? 0 : 1,
                 intervalSec: (parseInt(parsed.intervalSec, 10) || 0),
                 // TODO84：打板预警轮询间隔（vendor 固定 5s setInterval 的节流下限），最小 5
                 warnPollSec: Math.max(5, parseInt(parsed.warnPollSec, 10) || 5),
-                // TODO88.1：日期榜高频股票红字数量，1~20，缺省 5
+                // TODO94：龙头股统计最近 N 次题材涨停日期，0=不限制统计全部，缺省 20
+                historyRecent: Math.max(HISTORY_RECENT_MIN,
+                    Math.min(HISTORY_RECENT_MAX, isNaN(recent) ? HISTORY_RECENT_DEFAULT : recent)),
+                // TODO88.1 / TODO94：龙头股红字数量，1~20，缺省 7
                 historyTopN: Math.max(HISTORY_TOP_N_MIN,
                     Math.min(HISTORY_TOP_N_MAX, isNaN(topN) ? HISTORY_TOP_N_DEFAULT : topN))
             };
@@ -3611,10 +3622,14 @@
         + '<div class="zt-pf-row"><span class="zt-pf-label">预警轮询间隔</span>'
         + '<input class="zt-pf-in zt-pf-num" data-k="warnPollSec" type="number" min="5">'
         + '<i>秒；原站固定5秒轮询打板预警接口，此处≥5可调大降低请求频率（默认5）</i></div>'
-        // TODO88.1：题材涨停日期榜高频股票红字数量，默认 5，可在设置弹窗调整
-        + '<div class="zt-pf-row"><span class="zt-pf-label">日期榜红字前N</span>'
+        // TODO94：龙头股标红——题材最近 N 次上榜（0=全部）的前 M 只高频股票标红
+        + '<div class="zt-pf-row"><span class="zt-pf-label">龙头股标红</span>'
+        + '<i>题材最近</i>'
+        + '<input class="zt-pf-in zt-pf-num" data-k="historyRecent" type="number" min="0" max="999">'
+        + '<i>次上榜，TOP前</i>'
         + '<input class="zt-pf-in zt-pf-num" data-k="historyTopN" type="number" min="1" max="20">'
-        + '<i>题材涨停日期榜每个日期的股票列表中，出现次数最高的前N只股票红色显示（1~20，默认5）</i></div>'
+        + '<i>股票</i></div>'
+        + '<div class="zt-pf-hint">龙头股标红：题材最近N次上榜，TOP前M股票（0=统计全部日期，默认20次/7只；同频次取最早涨停）</div>'
         + '<div class="zt-pf-hint">刷新条件：页面可见 + 预警数据变化 + 间隔满足（从变化开始计时）。'
         + '页面不可见时变化照常记录，切回可见且间隔已满足时补刷1次；不可见期间无新变化则不刷新。</div>'
         + '<div class="zt-fd-foot"><button class="zt-fd-apply zt-set-save">保存</button>'
@@ -3643,6 +3658,8 @@
             if (inp) inp.value = s.intervalSec;
             var wp = dialog.querySelector('input[data-k="warnPollSec"]');
             if (wp) wp.value = s.warnPollSec;
+            var hr = dialog.querySelector('input[data-k="historyRecent"]');
+            if (hr) hr.value = s.historyRecent;
             var hn = dialog.querySelector('input[data-k="historyTopN"]');
             if (hn) hn.value = s.historyTopN;
         }
@@ -3657,13 +3674,17 @@
             if (isNaN(sec) || sec < 0) sec = 0;
             var wp = parseInt((dialog.querySelector('input[data-k="warnPollSec"]') || {}).value, 10);
             if (isNaN(wp) || wp < 5) wp = 5;
+            var hr = parseInt((dialog.querySelector('input[data-k="historyRecent"]') || {}).value, 10);
+            if (isNaN(hr)) hr = HISTORY_RECENT_DEFAULT;
+            hr = Math.max(HISTORY_RECENT_MIN, Math.min(HISTORY_RECENT_MAX, hr));
             var hn = parseInt((dialog.querySelector('input[data-k="historyTopN"]') || {}).value, 10);
             if (isNaN(hn)) hn = HISTORY_TOP_N_DEFAULT;
             hn = Math.max(HISTORY_TOP_N_MIN, Math.min(HISTORY_TOP_N_MAX, hn));
             try {
                 localStorage.setItem(REFRESH_SETTINGS_KEY,
                     JSON.stringify({
-                        refreshEnabled: enabled, intervalSec: sec, warnPollSec: wp, historyTopN: hn
+                        refreshEnabled: enabled, intervalSec: sec, warnPollSec: wp,
+                        historyRecent: hr, historyTopN: hn
                     }));
             } catch (e) { /* 存储失败保持内存默认 */ }
         }
@@ -3997,7 +4018,7 @@
         } catch (e) { /* 跨域环境下忽略 */ }
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = 'vendor/zt_ui_override.css?v=119';  // TODO92/93：昨日热点面板 + 题材涨停日期榜最新涨幅（v119 日期复选框/过滤0行/去N；v118 弹窗加宽/工具行/单行刷新图标；v117 panel border-box 消除页面级 2px 横溢）
+        link.href = 'vendor/zt_ui_override.css?v=120';  // TODO92/93：昨日热点面板 + 题材涨停日期榜最新涨幅（v120 股票名 hover/点击显示涨停原因；v119 日期复选框/过滤0行/去N；v118 弹窗加宽/工具行/单行刷新图标；v117 panel border-box 消除页面级 2px 横溢）
         document.head.appendChild(link);
         applyUiOverrides();
         if (typeof MutationObserver !== 'undefined') {
@@ -5651,6 +5672,12 @@ var ZtTrack = (function () {
             e.stopPropagation();
             refreshHistoryDateRise(btn.getAttribute('data-hrise-date'));
         });
+        // v200：点击股票名弹涨停原因提示（hover 由 title 原生提示；复用 showTrackTip 支持移动端点击）
+        mask.addEventListener('click', function (e) {
+            var nm = e.target.closest && e.target.closest('.zt-history-name');
+            if (!nm || !nm.getAttribute('data-tip')) return;
+            showTrackTip(nm.getAttribute('data-tip'), e.clientX || 0, e.clientY || 0);
+        });
         mask.__ztOpen = function (groupName) {
             if (histGroupName !== groupName) {  // 切换题材时重置选中日期列表
                 histCheckedDates = Object.create(null);
@@ -5774,36 +5801,54 @@ var ZtTrack = (function () {
         }
         return names.join('、');
     }
-    /** TODO88.1：按题材各日期列表统计出现次数，取设置的前 N 高频股票（同次数按首次出现顺序） */
+    /** TODO88.1 / TODO94：按题材最近 N 次涨停日期统计股票出现次数，取前 M 高频股票标红（龙头股）。
+     *  historyRecent=统计最近 N 次日期（0=统计全部，默认20）；historyTopN=取前 M 只（默认7）。
+     *  股票列表按涨停时间顺序排列（越靠前涨停越早），同频次时取最早涨停的股票优先：
+     *  以「首次涨停序」(日期升序 + 当日列表下标) 作为 tie-break 键，越小越早涨停。 */
     function historyHotCodes(history) {
-        // 设置弹窗可调（1~20）；桥接函数不可用时回退默认 5
-        var topN = 5;
+        // 独立 IIFE 无法访问顶层常量，默认值与 getRefreshSettings 保持一致（最近20次 / 前7只）
+        var topN = 7, recent = 20;
         try {
             var getter = window.__ZT_SETTINGS__;
-            if (getter) topN = parseInt(getter().historyTopN, 10) || 5;
-        } catch (eIgn) { topN = 5; }
+            if (getter) {
+                var s = getter() || {};
+                topN = parseInt(s.historyTopN, 10);
+                recent = parseInt(s.historyRecent, 10);
+            }
+        } catch (eIgn) { /* 桥接不可用时回退默认 */ }
+        if (isNaN(topN)) topN = 7;
+        if (isNaN(recent)) recent = 20;
         topN = Math.max(1, Math.min(20, topN));
-        var counter = Object.create(null), order = [], pos = Object.create(null);
-        for (var i = 0; i < (history || []).length; i++) {
-            var codes = Array.isArray(history[i] && history[i][1]) ? history[i][1] : [];
+        recent = Math.max(0, Math.min(999, recent));
+        var all = Array.isArray(history) ? history : [];
+        // 取最近 recent 次日期（history 降序，最新在前）；recent=0 表示不限制统计全部
+        var rows = recent > 0 ? all.slice(0, recent) : all;
+        var counter = Object.create(null), firstKey = Object.create(null);
+        // 计算每只股票的最早涨停序：日期越小越早，同日列表下标越小越早（涨停时间顺序）
+        for (var i = 0; i < rows.length; i++) {
+            var date = Number(rows[i] && rows[i][0]) || 0;
+            var codes = Array.isArray(rows[i] && rows[i][1]) ? rows[i][1] : [];
             for (var j = 0; j < codes.length; j++) {
                 var code = String(codes[j] || '');
                 if (!code) continue;
-                if (!(code in counter)) { counter[code] = 0; pos[code] = order.length; order.push(code); }
-                counter[code]++;
+                counter[code] = (counter[code] || 0) + 1;
+                var key = date * 1000 + j;
+                if (!(code in firstKey) || key < firstKey[code]) firstKey[code] = key;
             }
         }
-        var ranked = order.slice();
+        var ranked = Object.keys(counter);
         ranked.sort(function (a, b) {
             var d = counter[b] - counter[a];
-            return d ? d : pos[a] - pos[b];
+            return d ? d : firstKey[a] - firstKey[b];
         });
         var hot = Object.create(null);
         for (var k = 0; k < Math.min(topN, ranked.length); k++) hot[ranked[k]] = 1;
         return hot;
     }
     /** 股票列表 HTML：高频股票名红色显示，其余正常；顿号分隔且保持接口原顺序。
-     *  TODO93：riseMap 存在时（勾选最新涨幅），每只股票名后附最新涨幅（同昨日热点 riseText/样式）。 */
+     *  TODO93：riseMap 存在时（勾选最新涨幅），每只股票名后附最新涨幅（同昨日热点 riseText/样式）。
+     *  v200：每只股票名挂 title（hover 原生提示）+ data-tip（点击弹层），显示该股涨停原因，
+     *  复用 ZtTrack.reasonOf（latest_zt_reason_type.json），与昨日热点/追踪的原因口径一致。 */
     function historyNamesHtml(codes, hot, riseMap) {
         var arr = Array.isArray(codes) ? codes : [];
         var hotApi = window.__ZT_HOT__;
@@ -5812,8 +5857,11 @@ var ZtTrack = (function () {
             var code = String(arr[i] || '');
             var rec = (stocks || {})[code];
             var name = esc(rec && rec[0] ? String(rec[0]) : code);
+            var reason = reasonOf(code);
+            var tipAttr = reason ? ' title="涨停原因：' + esc(reason) + '" data-tip="涨停原因：' + esc(reason) + '"' : '';
             var label = hot && hot[code]
-                ? '<span class="zt-history-hot">' + name + '</span>' : name;
+                ? '<span class="zt-history-hot zt-history-name"' + tipAttr + '>' + name + '</span>'
+                : '<span class="zt-history-name"' + tipAttr + '>' + name + '</span>';
             if (riseMap && hotApi && typeof hotApi.riseText === 'function') {
                 var rt = hotApi.riseText(riseMap[code]);
                 if (rt.text) label += '<em class="zt-hot-rise ' + rt.cls + '">&nbsp;' + rt.text + '</em>';
@@ -5981,7 +6029,8 @@ var ZtTrack = (function () {
             document.__ztTrackTipBound = true;
             document.addEventListener('click', function (e) {
                 var box = document.getElementById('ztTrackTip');
-                if (box && !(e.target && e.target.closest && e.target.closest('.zt-track-tip-cell'))) {
+                if (box && !(e.target && e.target.closest
+                    && e.target.closest('.zt-track-tip-cell, .zt-history-name'))) {
                     box.style.display = 'none';
                 }
             });

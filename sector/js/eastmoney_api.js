@@ -26,12 +26,29 @@ const EastMoneyAPI = {
     // JSONP回调计数器
     _jsonpCounter: 0,
 
-    // API失败熔断时间戳（2026-12-14 新增）：全部代理+直连失败后 5 分钟内直接抛错，
-    // 不再发起任何网络请求——分时图每次刷新要发几十个请求（板块列表6页+每板块kline），
-    // 代理波动（502）期间每次刷新都打满代理既浪费又加剧代理过载（502 风暴根因之一）；
-    // 熔断到期后下一个请求自动重试（半开），成功即解除熔断
+    // API失败熔断时间戳（2026-12-14 新增）：全部代理+直连失败后 1 分钟内直接抛错，
+    // 不再发起任何网络请求——熔断到期后下一个请求自动重试（半开），成功即解除熔断。
+    // 2026-12-24：全链路熔断从 5 分钟缩短为 1 分钟，避免一次限流把后续刷新冻结太久；
+    // 频率控制改由下方域名级熔断 + 全局请求节流承担（对齐后端 em_client.py 策略）
     _breakerUntil: 0,
-    _BREAKER_MS: 5 * 60 * 1000,
+    _BREAKER_MS: 60 * 1000,
+
+    // ===== 东财直连策略（2026-12-24，移植后端 src/em_client.py 已验证方案）=====
+    // 根因：东财 push2/push2delay 对出口 IP 按时间窗口内请求次数限流（约 4~5 次即 502），
+    // 完整 Chrome UA + Referer 会加剧风控。后端已验证「简单 UA、无 Referer、域名轮换、
+    // 请求间退避、连续失败早停」可稳定产出 240 点分时，前端对齐同一策略。
+    EM_HEADERS: { 'X-Override-User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+    EM_HOSTS_CLIST: ['https://push2.eastmoney.com', 'https://push2delay.eastmoney.com'],
+    EM_HOSTS_KLINE: ['https://push2delay.eastmoney.com', 'https://push2.eastmoney.com'],
+    EM_RETRY_DELAY_MS: 3000,     // 相邻请求最小间隔（对齐后端 REQUEST_DELAY=3，退避让限流窗口重置）
+    EM_BREAK_THRESHOLD: 3,       // 单域名连续失败阈值
+    EM_COOLDOWN_MS: 300000,      // 单域名熔断冷却 300s
+    EM_BATCH_FAIL_STREAK: 5,     // 批量拉取连续失败早停阈值（对齐后端 FLOW_BATCH_FAIL_STREAK）
+    MAX_INTRADAY_SECTORS: 40,    // 单次分时最多拉取板块数（覆盖预设，避免 topN=500 打爆限流）
+    _hostFails: Object.create(null),
+    _hostCooldown: Object.create(null),
+    _lastReqAt: 0,
+    _queue: Promise.resolve(),
 
     /**
      * 构建代理URL（如果配置了代理）
@@ -67,59 +84,122 @@ const EastMoneyAPI = {
     },
 
     /**
-     * 通过代理的fetch请求（主备自动切换）
-     * 尝试顺序: 主代理 → 备用代理 → 直连
+     * 重置全部熔断状态（手动刷新时调用）：全局熔断 + 域名级冷却/失败计数
+     * 避免用户点「刷新数据」后仍被域名级 300s 冷却挡住、拿不到当日实时数据
+     */
+    resetCircuit() {
+        this._breakerUntil = 0;
+        this._hostFails = Object.create(null);
+        this._hostCooldown = Object.create(null);
+    },
+
+    /**
+     * 串行请求节流队列：保证任意两次东财请求间隔 >= EM_RETRY_DELAY_MS，
+     * 避免并发/连续请求打满东财按出口 IP 的时间窗限流（约4~5次即 502）。
+     * 用 Promise 链串行化而非单纯 sleep，使 Promise.all 与并发批次也依次排队。
+     * @param {Function} fn - 实际发起请求的函数
+     * @returns {Promise<any>} 请求结果
+     */
+    _throttle(fn) {
+        const task = this._queue.then(async () => {
+            const wait = this.EM_RETRY_DELAY_MS - (Date.now() - this._lastReqAt);
+            if (wait > 0) await new Promise(r => setTimeout(r, wait));
+            this._lastReqAt = Date.now();
+            return fn();
+        });
+        this._queue = task.catch(() => {});  // 单个任务失败不影响队列后续任务
+        return task;
+    },
+
+    /**
+     * 按接口类型选择东财域名（域名轮换 + 冷却跳过，对齐后端 em_client.py）
+     * clist 用 push2→push2delay，kline 用 push2delay→push2；全部冷却时取最早解冻域名
+     * @param {string} url - 原始东财 URL
+     * @returns {{url: string, host: string}} 替换域名后的 URL 与所选域名
+     */
+    _pickHost(url) {
+        const isKline = url.indexOf('/fflow/kline/get') >= 0;
+        const pool = isKline ? this.EM_HOSTS_KLINE : this.EM_HOSTS_CLIST;
+        const now = Date.now();
+        const available = pool.filter(h => now >= (this._hostCooldown[h] || 0));
+        const host = available.length ? available[0] : pool.slice().sort(
+            (a, b) => (this._hostCooldown[a] || 0) - (this._hostCooldown[b] || 0))[0];
+        return { url: url.replace(/https:\/\/[^/]+/, host), host: host };
+    },
+
+    /**
+     * 记录域名请求结果：成功清零失败计数，连续失败达阈值触发域名级冷却
+     * @param {string} host - 东财域名
+     * @param {boolean} ok - 本次是否成功
+     */
+    _markHostResult(host, ok) {
+        if (ok) { this._hostFails[host] = 0; return; }
+        const fails = (this._hostFails[host] || 0) + 1;
+        this._hostFails[host] = fails;
+        if (fails >= this.EM_BREAK_THRESHOLD) {
+            this._hostCooldown[host] = Date.now() + this.EM_COOLDOWN_MS;
+            console.warn(`东财域名熔断(${host} 冷却${this.EM_COOLDOWN_MS / 1000}s)：连续失败${fails}次`);
+        }
+    },
+
+    /**
+     * 通过代理的fetch请求（节流 + 域名轮换 + 主备自动切换）
+     * 尝试顺序: 主代理 → 备用代理 → 直连；请求头用简单 UA、无 Referer（对齐后端已验证指纹）
      * @param {string} url - 原始东方财富API URL
      * @param {number} timeout - 超时时间(ms)
      * @returns {Promise<object>} 响应数据
      */
     async _fetchJson(url, timeout = 15000) {
-        // 熔断期内直接失败，不发任何请求（见 _breakerUntil 注释）
-        if (Date.now() < this._breakerUntil) {
-            throw new Error('API熔断中（近期全部失败，' + new Date(this._breakerUntil).toLocaleTimeString() + ' 后重试）');
-        }
-        const proxies = [CONFIG.apiProxy, CONFIG.apiProxyBackup].filter(Boolean);
-        let lastErr = null;
+        return this._throttle(async () => {
+            // 熔断期内直接失败，不发任何请求（见 _breakerUntil 注释）
+            if (Date.now() < this._breakerUntil) {
+                throw new Error('API熔断中（近期全部失败，' + new Date(this._breakerUntil).toLocaleTimeString() + ' 后重试）');
+            }
+            const picked = this._pickHost(url);
+            const proxies = [CONFIG.apiProxy, CONFIG.apiProxyBackup].filter(Boolean);
+            let lastErr = null;
 
-        for (const proxy of proxies) {
+            for (const proxy of proxies) {
+                try {
+                    const proxyUrl = this._proxyUrl(picked.url, proxy);
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), timeout);
+
+                    // 简单 UA、无 Referer：对齐后端 em_client.py 已验证稳定指纹，避免触发东财风控
+                    const resp = await fetch(proxyUrl, {
+                        signal: controller.signal,
+                        headers: { 'X-Override-User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+                    });
+                    clearTimeout(timer);
+
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                    const data = await resp.json();
+                    console.log(`代理请求成功: ${proxy}`);
+                    this._breakerUntil = 0;   // 成功即解除熔断
+                    this._markHostResult(picked.host, true);
+                    return data;
+                } catch (err) {
+                    console.warn(`代理请求失败 ${proxy}: ${err.message}`);
+                    lastErr = err;
+                }
+            }
+            // 代理全失败：本域名记一次失败（触发域名轮换/冷却）
+            this._markHostResult(picked.host, false);
+
+            // 所有代理都失败，尝试直连
+            console.warn('所有代理均失败，尝试直连东方财富API');
             try {
-                const proxyUrl = this._proxyUrl(url, proxy);
-                const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), timeout);
-
-                // 添加X-Override头，由代理转发给东方财富API绕过反爬
-                const resp = await fetch(proxyUrl, {
-                    signal: controller.signal,
-                    headers: {
-                        'X-Override-User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                        'X-Override-Referer': 'https://data.eastmoney.com/'
-                    }
-                });
-                clearTimeout(timer);
-
-                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                const data = await resp.json();
-                console.log(`代理请求成功: ${proxy}`);
+                const data = await this._jsonpDirect(picked.url, timeout);
                 this._breakerUntil = 0;   // 成功即解除熔断
+                this._markHostResult(picked.host, true);
                 return data;
             } catch (err) {
-                console.warn(`代理请求失败 ${proxy}: ${err.message}`);
-                lastErr = err;
+                // 全链路失败：进入熔断（见 _breakerUntil 注释）
+                this._breakerUntil = Date.now() + this._BREAKER_MS;
+                console.warn(`东财API全链路失败，熔断${this._BREAKER_MS / 1000}秒: ${err.message}`);
+                throw lastErr || err;
             }
-        }
-
-        // 所有代理都失败，尝试直连
-        console.warn('所有代理均失败，尝试直连东方财富API');
-        try {
-            const data = await this._jsonpDirect(url, timeout);
-            this._breakerUntil = 0;   // 成功即解除熔断
-            return data;
-        } catch (err) {
-            // 全链路失败：进入熔断（见 _breakerUntil 注释）
-            this._breakerUntil = Date.now() + this._BREAKER_MS;
-            console.warn(`东财API全链路失败，熔断${this._BREAKER_MS / 1000}秒: ${err.message}`);
-            throw lastErr || err;
-        }
+        });
     },
 
     /**
@@ -268,28 +348,26 @@ const EastMoneyAPI = {
      * @param {number} concurrency - 并发请求数
      * @returns {Promise<Object>} {code: [flowData]}
      */
-    async fetchBatchSectorFlow(sectorCodes, limit = 240, concurrency = 3) {
+    async fetchBatchSectorFlow(sectorCodes, limit = 240, concurrency = 1) {
+        // 2026-12-24：改串行 + 连续失败早停，对齐后端 _export_intraday_from_eastmoney_impl——
+        // 全局 _throttle 已保证请求间隔，并发无意义只会堆积；数据源整体限流时连续失败
+        // EM_BATCH_FAIL_STREAK 个板块即中止，不再逐个跑完（避免几十次无效请求加剧限流）
         const results = {};
-        const queue = [...sectorCodes];
-
-        async function processNext(api) {
-            while (queue.length > 0) {
-                const code = queue.shift();
-                try {
-                    results[code] = await api.fetchSectorFlowMinute(code, limit);
-                } catch (err) {
-                    results[code] = [];
-                }
+        let failStreak = 0;
+        for (const code of sectorCodes) {
+            if (failStreak >= this.EM_BATCH_FAIL_STREAK) {
+                console.warn(`东财分时连续失败${failStreak}个板块，判定数据源受限，提前中止批量拉取`);
+                break;
+            }
+            try {
+                const flows = await this.fetchSectorFlowMinute(code, limit);
+                results[code] = flows;
+                failStreak = flows.length ? 0 : failStreak + 1;
+            } catch (err) {
+                results[code] = [];
+                failStreak += 1;
             }
         }
-
-        // 控制并发数
-        const workers = [];
-        for (let i = 0; i < Math.min(concurrency, queue.length); i++) {
-            workers.push(processNext(this));
-        }
-        await Promise.all(workers);
-
         return results;
     },
 
@@ -323,17 +401,21 @@ const EastMoneyAPI = {
         const sectors = await this.fetchSectorList(sectorType);
         if (sectors.length === 0) return null;
 
-        // 按已选板块名称过滤，或按topN截取
+        // 按已选板块名称过滤，或按topN截取；单次拉取上限 MAX_INTRADAY_SECTORS
+        // 防止「全部板块」(topN=500) 时发几百个 kline 请求打满东财限流窗口
         let displaySectors;
         if (selectedNames && selectedNames.length > 0) {
             displaySectors = sectors.filter(s => selectedNames.includes(s.name));
         } else {
             displaySectors = sectors.slice(0, topN);
         }
+        if (displaySectors.length > this.MAX_INTRADAY_SECTORS) {
+            displaySectors = displaySectors.slice(0, this.MAX_INTRADAY_SECTORS);
+        }
 
-        // 2. 批量获取分时资金流
+        // 2. 批量获取分时资金流（串行 + 连续失败早停）
         const codes = displaySectors.map(s => s.code);
-        const flowData = await this.fetchBatchSectorFlow(codes, 240, 3);
+        const flowData = await this.fetchBatchSectorFlow(codes, 240, 1);
 
         // 3. 构建时间轴（取第一个有数据的板块的时间序列）
         // 同时校验数据日期：开市前调用东方财富API会返回上一交易日的数据，
@@ -352,8 +434,9 @@ const EastMoneyAPI = {
 
         if (times.length === 0) return null;
 
-        // 日期校验：API返回的数据日期非今日时，视为开市前/非交易时段的旧数据，不展示
-        const todayStr = new Date().toISOString().slice(0, 10);
+        // 日期校验：东财 flowDate 为北京时间日期，今日也按北京时间(+8h)取，
+        // 避免北京 00:00-08:00 时 UTC 日期落后一天、把当日数据误判为旧数据
+        const todayStr = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
         if (flowDate && flowDate !== todayStr) {
             console.warn(`东方财富API返回的是${flowDate}的数据（非今日${todayStr}），可能开市前调用，忽略本次数据`);
             return null;
@@ -391,9 +474,9 @@ const EastMoneyAPI = {
         // 按最终值降序排列
         sectorsData.sort((a, b) => b.final_value - a.final_value);
 
-        // 5. 构建兼容格式
+        // 5. 构建兼容格式（date 与校验口径一致，用北京时间）
         const today = new Date();
-        const dateStr = today.toISOString().slice(0, 10);
+        const dateStr = new Date(today.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 
         return {
             update_time: today.toLocaleString('zh-CN'),
