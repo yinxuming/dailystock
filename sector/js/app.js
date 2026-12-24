@@ -367,6 +367,8 @@
                 }
 
                 if (!result || !result.success) {
+                    // 2026-12-24：「获取完整分时」清空当日增量缓存，强制全量重拉缺失点
+                    EastMoneyAPI.clearPointsCache();
                     const sectorType = getTypeKey();
                     const topN = getTopNValue() === -1 ? 500 : (getTopNValue() || 30);
                     const selectedNames = getFilterParam();
@@ -986,6 +988,8 @@
             const cacheKey = getIntradayCacheKey(sectorType, targetDate);
             localStorage.removeItem(cacheKey);
         });
+        // 2026-12-24：同步清空当日「题材-时间点」增量缓存
+        if (window.EastMoneyAPI && EastMoneyAPI.clearPointsCache) EastMoneyAPI.clearPointsCache();
         console.log(`已清除${targetDate}的分时数据缓存`);
     }
 

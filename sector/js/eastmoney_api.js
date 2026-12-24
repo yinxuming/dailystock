@@ -23,6 +23,14 @@ const EastMoneyAPI = {
         concept: null
     },
 
+    // ===== 当日「题材-时间点」增量缓存（2026-12-24，下个交易日前有效）=====
+    // 缓存 key 前缀 + 北京时间交易日 YYYY-MM-DD：跨日 key 变化即自然失效。
+    // 结构：{ date, codes: { 'BK0478': { '09:31': 1.23, ... } } }（timeShort → 主力净流入亿元）
+    // 每轮刷新只请求「缓存最新点 → 当前交易分钟」缺失的点，已追平的题材 0 请求，
+    // 大幅降低请求数与响应体积，从根源避免东财按出口 IP 时间窗限流（502）。
+    POINTS_CACHE_PREFIX: 'em_points_',
+    _localCodeMap: { industry: null, concept: null },  // 内存态本地 sector_codes 映射
+
     // JSONP回调计数器
     _jsonpCounter: 0,
 
@@ -91,6 +99,15 @@ const EastMoneyAPI = {
         this._breakerUntil = 0;
         this._hostFails = Object.create(null);
         this._hostCooldown = Object.create(null);
+    },
+
+    /** 清空当日「题材-时间点」增量缓存（「获取完整分时」强制全量重拉时调用） */
+    clearPointsCache() {
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.removeItem(this._pointsCacheKey());
+            }
+        } catch (e) { /* 忽略 */ }
     },
 
     /**
@@ -202,6 +219,119 @@ const EastMoneyAPI = {
         });
     },
 
+    /** 北京时间 Date（UTC+8 显式换算，避免运行环境时区差异） */
+    _bjNow() {
+        return new Date(Date.now() + 8 * 3600 * 1000);
+    },
+
+    /** 北京时间交易日 YYYY-MM-DD（增量缓存 key 维度，下个交易日自然失效） */
+    _bjDate() {
+        return this._bjNow().toISOString().slice(0, 10);
+    },
+
+    /** 北京时间 HH:mm（用于判断当前已到的分时点） */
+    _bjHHmm() {
+        const d = this._bjNow();
+        return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+    },
+
+    /**
+     * 计算北京时间当前已走过的交易分钟数（用于估算「只补缺失点」的 lmt）。
+     * 交易时段 09:30-11:30 + 13:00-15:00，共 240 分钟；非交易时段钳位到边界。
+     * @returns {number} 0~240 分钟
+     */
+    _bjTradeMinutes() {
+        const hhmm = this._bjHHmm();
+        const [h, m] = hhmm.split(':').map(Number);
+        const mins = h * 60 + m;
+        const openAM = 9 * 60 + 30, closeAM = 11 * 60 + 30;
+        const openPM = 13 * 60, closePM = 15 * 60;
+        if (mins < openAM) return 0;
+        if (mins <= closeAM) return mins - openAM;
+        if (mins < openPM) return 120;
+        if (mins <= closePM) return 120 + (mins - openPM);
+        return 240;
+    },
+
+    /** 当日增量缓存 key */
+    _pointsCacheKey(date) {
+        return this.POINTS_CACHE_PREFIX + (date || this._bjDate());
+    },
+
+    /**
+     * 读取当日「题材-时间点」增量缓存；日期不符或无 localStorage 时返回空缓存
+     * @param {string} date - 北京时间交易日
+     * @returns {{date: string, codes: Object}} 缓存对象
+     */
+    _loadPointsCache(date) {
+        const empty = { date: date || this._bjDate(), codes: Object.create(null) };
+        try {
+            if (typeof localStorage === 'undefined') return empty;
+            const raw = localStorage.getItem(this._pointsCacheKey(empty.date));
+            if (!raw) return empty;
+            const parsed = JSON.parse(raw);
+            // 缓存日期非当日（跨交易日）即失效重建
+            if (!parsed || parsed.date !== empty.date || !parsed.codes) return empty;
+            return parsed;
+        } catch (e) { return empty; }
+    },
+
+    /**
+     * 保存当日「题材-时间点」增量缓存，配额满时淘汰旧交易日缓存后重试一次
+     * @param {{date: string, codes: Object}} cache - 缓存对象
+     */
+    _savePointsCache(cache) {
+        try {
+            if (typeof localStorage === 'undefined') return;
+            const key = this._pointsCacheKey(cache.date);
+            try {
+                localStorage.setItem(key, JSON.stringify(cache));
+            } catch (e) {
+                // 清理其他交易日的增量缓存后重试
+                const keys = [];
+                for (let i = localStorage.length - 1; i >= 0; i--) {
+                    const k = localStorage.key(i);
+                    if (k && k.indexOf(this.POINTS_CACHE_PREFIX) === 0 && k !== key) keys.push(k);
+                }
+                keys.forEach(k => localStorage.removeItem(k));
+                localStorage.setItem(key, JSON.stringify(cache));
+            }
+        } catch (e) { /* 存储不可用忽略，不影响取数 */ }
+    },
+
+    /**
+     * 加载板块名称→代码映射（来自静态 sector_codes_{type}.json，0 次东财请求）
+     * 已选择板块模式下据此只取已选板块代码，避免全量 clist 分页；失败返回 null 回退 clist。
+     * @param {string} sectorType - industry/concept
+     * @returns {Promise<Object|null>} { name: {code, changePct, turnoverYi} }
+     */
+    async _loadLocalCodeMap(sectorType) {
+        if (this._localCodeMap[sectorType]) return this._localCodeMap[sectorType];
+        try {
+            const resp = await fetch(CONFIG.dataPath + 'sector_codes_' + sectorType + '.json');
+            if (!resp.ok) return null;
+            const payload = await resp.json();
+            const list = (payload && payload.sectors) || [];
+            if (!list.length) return null;
+            const map = Object.create(null);
+            for (const s of list) {
+                if (s && s.name && s.code) {
+                    map[s.name] = {
+                        code: s.code,
+                        changePct: s.change_pct || 0,
+                        turnoverYi: s.turnover_yi || 0
+                    };
+                }
+            }
+            this._localCodeMap[sectorType] = map;
+            console.log(`本地板块代码映射: ${Object.keys(map).length}个 (${sectorType})`);
+            return map;
+        } catch (e) {
+            console.warn(`本地板块代码映射加载失败(${sectorType}):`, e.message);
+            return null;
+        }
+    },
+
     /**
      * 传统JSONP直连请求
      * @param {string} url - 请求URL（不含callback参数）
@@ -294,8 +424,13 @@ const EastMoneyAPI = {
                 page++;
             }
 
-            // 缓存映射
+            // 缓存映射（同时回填 _localCodeMap，供已选板块模式复用、避免重复 clist）
             this._sectorCodeMap[sectorType] = codeMap;
+            const localMap = Object.create(null);
+            allSectors.forEach(s => {
+                localMap[s.name] = { code: s.code, changePct: s.changePct || 0, turnoverYi: s.turnoverYi || 0 };
+            });
+            this._localCodeMap[sectorType] = localMap;
             console.log(`获取板块列表: ${allSectors.length}个 (${sectorType})`);
             return allSectors;
         } catch (err) {
@@ -305,24 +440,36 @@ const EastMoneyAPI = {
     },
 
     /**
-     * 获取板块分时资金流数据（分钟级）
+     * 获取板块分时资金流数据（分钟级），带当日「题材-时间点」增量缓存
+     * 东财 kline 的 lmt 取最近 N 个点；先按缓存已有点数与当前交易分钟数计算缺口，
+     * 只请求缺失点数（+2 缓冲防边界错位），再把新点合并回缓存，已追平则 0 请求。
      * @param {string} sectorCode - 板块代码（如BK0478）
-     * @param {number} limit - 返回数据条数
-     * @returns {Promise<Array>} 分时资金流 [{time, mainInflow, hugeInflow, bigInflow, mediumInflow, smallInflow}]
+     * @param {number} limit - 最大返回条数（240）
+     * @param {Object} cache - 当日增量缓存 {date, codes}，可选
+     * @returns {Promise<Array>} 分时资金流 [{time, timeShort, mainInflow, ...}]
      */
-    async fetchSectorFlowMinute(sectorCode, limit = 240) {
+    async fetchSectorFlowMinute(sectorCode, limit = 240, cache = null) {
+        const cachedPoints = cache && cache.codes && cache.codes[sectorCode];
+        const cachedCount = cachedPoints ? Object.keys(cachedPoints).length : 0;
+        const expected = this._bjTradeMinutes();  // 当前北京时间已到的交易分钟数
+        // 已追平当前交易分钟（且缓存点数已覆盖预期）：直接还原缓存，不发任何请求
+        if (cachedCount > 0 && cachedCount >= expected) {
+            return this._pointsToFlows(cachedPoints, cache.date);
+        }
+        // 只请求缺失的点（+2 缓冲）；盘前 expected=0 时退化为全量 limit
+        const need = expected > 0 ? Math.min(limit, Math.max(2, expected - cachedCount + 2)) : limit;
         const secid = `90.${sectorCode}`;
-        const url = `https://push2delay.eastmoney.com/api/qt/stock/fflow/kline/get?fields1=f1,f2,f3,f4,f5&fields2=f51,f52,f53,f54,f55,f56,f57&secid=${secid}&klt=1&lmt=${limit}`;
+        const url = `https://push2delay.eastmoney.com/api/qt/stock/fflow/kline/get?fields1=f1,f2,f3,f4,f5&fields2=f51,f52,f53,f54,f55,f56,f57&secid=${secid}&klt=1&lmt=${need}`;
 
         try {
             const resp = await this._jsonp(url);
             if (!resp || !resp.data || !resp.data.klines) {
-                return [];
+                return cachedCount > 0 ? this._pointsToFlows(cachedPoints, cache.date) : [];
             }
 
             // 解析klines: "2026-06-12 14:51,419255199.0,-214277921.0,-200206777.0,248181948.0,171073251.0"
             // 字段: 时间,主力净流入,超大单净流入,大单净流入,中单净流入,小单净流入
-            return resp.data.klines.map(line => {
+            const flows = resp.data.klines.map(line => {
                 const parts = line.split(',');
                 return {
                     time: parts[0],                              // "2026-06-12 14:51"
@@ -335,10 +482,28 @@ const EastMoneyAPI = {
                     smallInflow: +parts[5],                      // 小单净流入
                 };
             });
+            // 合并到当日增量缓存（仅保存主力净流入亿元，体积最小）并返回完整序列
+            if (cache) {
+                const points = cache.codes[sectorCode] || (cache.codes[sectorCode] = Object.create(null));
+                flows.forEach(f => { points[f.timeShort] = f.mainInflowYi; });
+                return this._pointsToFlows(points, cache.date);
+            }
+            return flows;
         } catch (err) {
             console.error(`获取板块${sectorCode}分时资金流失败:`, err);
-            return [];
+            return cachedCount > 0 ? this._pointsToFlows(cachedPoints, cache.date) : [];
         }
+    },
+
+    /** 将「timeShort → mainInflowYi」缓存点还原为分时资金流数组（按时间升序） */
+    _pointsToFlows(points, date) {
+        const d = date || this._bjDate();
+        return Object.keys(points).sort().map(t => ({
+            time: d + ' ' + t,
+            timeShort: t,
+            mainInflow: +(points[t] * 1e8),
+            mainInflowYi: points[t]
+        }));
     },
 
     /**
@@ -348,10 +513,11 @@ const EastMoneyAPI = {
      * @param {number} concurrency - 并发请求数
      * @returns {Promise<Object>} {code: [flowData]}
      */
-    async fetchBatchSectorFlow(sectorCodes, limit = 240, concurrency = 1) {
+    async fetchBatchSectorFlow(sectorCodes, limit = 240, concurrency = 1, cache = null) {
         // 2026-12-24：改串行 + 连续失败早停，对齐后端 _export_intraday_from_eastmoney_impl——
         // 全局 _throttle 已保证请求间隔，并发无意义只会堆积；数据源整体限流时连续失败
-        // EM_BATCH_FAIL_STREAK 个板块即中止，不再逐个跑完（避免几十次无效请求加剧限流）
+        // EM_BATCH_FAIL_STREAK 个板块即中止，不再逐个跑完（避免几十次无效请求加剧限流）。
+        // 新增当日增量缓存：已追平当前交易分钟的板块 0 请求，直接还原缓存
         const results = {};
         let failStreak = 0;
         for (const code of sectorCodes) {
@@ -360,7 +526,7 @@ const EastMoneyAPI = {
                 break;
             }
             try {
-                const flows = await this.fetchSectorFlowMinute(code, limit);
+                const flows = await this.fetchSectorFlowMinute(code, limit, cache);
                 results[code] = flows;
                 failStreak = flows.length ? 0 : failStreak + 1;
             } catch (err) {
@@ -397,25 +563,49 @@ const EastMoneyAPI = {
      * @returns {Promise<Object>} 分时图数据
      */
     async buildIntradayData(sectorType = 'industry', topN = 30, selectedNames = null) {
-        // 1. 获取板块列表（含代码映射和当日资金流排名）
-        const sectors = await this.fetchSectorList(sectorType);
-        if (sectors.length === 0) return null;
-
-        // 按已选板块名称过滤，或按topN截取；单次拉取上限 MAX_INTRADAY_SECTORS
-        // 防止「全部板块」(topN=500) 时发几百个 kline 请求打满东财限流窗口
+        // 2026-12-24：加载当日「题材-时间点」增量缓存（下个交易日前有效）
+        const cache = this._loadPointsCache();
         let displaySectors;
+
+        // 已选择板块模式：优先用静态 sector_codes 映射只取已选板块，跳过全量 clist 分页（省 4~5 次请求）
+        // 若本地映射不全（如概念 sector_codes 仅 300 条、预设缺部分），仅拉一次 clist 补齐并回填内存映射，
+        // 后续刷新即可 0 次 clist；且只对已选板块发 kline，绝不请求未选板块
         if (selectedNames && selectedNames.length > 0) {
-            displaySectors = sectors.filter(s => selectedNames.includes(s.name));
+            const codeMap = await this._loadLocalCodeMap(sectorType);
+            const missing = codeMap
+                ? selectedNames.filter(n => !codeMap[n])
+                : selectedNames.slice();
+            if (missing.length > 0) {
+                const sectors = await this.fetchSectorList(sectorType);
+                if (sectors.length) {
+                    // 将 clist 结果合并进内存映射，避免下次刷新再拉 clist
+                    const merged = codeMap || Object.create(null);
+                    sectors.forEach(s => {
+                        if (s && s.name && s.code) merged[s.name] = {
+                            code: s.code, changePct: s.changePct || 0, turnoverYi: s.turnoverYi || 0
+                        };
+                    });
+                    this._localCodeMap[sectorType] = merged;
+                }
+            }
+            const finalMap = this._localCodeMap[sectorType] || Object.create(null);
+            displaySectors = [];
+            for (const name of selectedNames) {
+                if (finalMap[name]) displaySectors.push({ name: name, ...finalMap[name] });
+            }
         } else {
+            // 未指定已选板块：按 topN 从 clist 排名取，单次上限 MAX_INTRADAY_SECTORS
+            const sectors = await this.fetchSectorList(sectorType);
             displaySectors = sectors.slice(0, topN);
         }
         if (displaySectors.length > this.MAX_INTRADAY_SECTORS) {
             displaySectors = displaySectors.slice(0, this.MAX_INTRADAY_SECTORS);
         }
 
-        // 2. 批量获取分时资金流（串行 + 连续失败早停）
+        // 2. 批量获取分时资金流（串行 + 连续失败早停 + 当日增量缓存：只请求缺失点）
         const codes = displaySectors.map(s => s.code);
-        const flowData = await this.fetchBatchSectorFlow(codes, 240, 1);
+        const flowData = await this.fetchBatchSectorFlow(codes, 240, 1, cache);
+        this._savePointsCache(cache);
 
         // 3. 构建时间轴（取第一个有数据的板块的时间序列）
         // 同时校验数据日期：开市前调用东方财富API会返回上一交易日的数据，
