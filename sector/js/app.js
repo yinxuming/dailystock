@@ -18,6 +18,15 @@
     let isLoading = false;      // 数据加载中标志，防止自动刷新与手动刷新重叠
     let trendSelectedSectors = []; // 走势图选中的对比板块（最多5个）
 
+    // 2026-12-30 当日实时刷新代理设置：存储 key 与默认代理（与 config.js 对齐，避免硬编码重复）
+    const PROXY_SETTINGS_KEY = 'sector_realtime_proxy_cfg';
+    const DEFAULT_API_PROXY = (typeof CONFIG !== 'undefined' && CONFIG.apiProxy) ? CONFIG.apiProxy : 'https://vercel-proxy-p.vercel.app';
+    const DEFAULT_API_PROXY_BACKUPS = (typeof CONFIG !== 'undefined' && Array.isArray(CONFIG.apiProxyBackups))
+        ? CONFIG.apiProxyBackups.slice()
+        : ((typeof CONFIG !== 'undefined' && CONFIG.apiProxyBackup) ? [CONFIG.apiProxyBackup] : []);
+    const DEFAULT_API_PROXY_TOKEN = (typeof CONFIG !== 'undefined' && CONFIG.apiProxyToken) ? CONFIG.apiProxyToken : '';
+    const PROXY_TEST_TARGET = 'https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=100&po=1&np=1&fltt=2&invt=2&fid=f62&fs=m:90+t:2&fields=f12,f14,f3,f6,f62';
+
     /**
      * 获取当前板块类型对应的typeKey
      * 'all' -> 'all', 'industry' -> 'industry', 'concept' -> 'concept'
@@ -96,6 +105,7 @@
 
     async function init() {
         bindEvents();
+        loadProxySettings();  // 恢复「当日实时刷新走代理」开关与代理地址到 CONFIG
         // 恢复二级tab选中态（板块资金 / 关注板块管理，默认板块资金）
         let savedTab = 'fund';
         try { savedTab = localStorage.getItem(SUBTAB_KEY) || 'fund'; } catch (e) { /* 忽略 */ }
@@ -271,6 +281,12 @@
         document.getElementById('btnCloseSettings').addEventListener('click', function() {
             document.getElementById('settingsPanel').style.display = 'none';
         });
+        // 当日实时刷新走代理：开关、主代理、备用代理与令牌变更即持久化并同步 CONFIG
+        document.getElementById('realtimeUseProxy').addEventListener('change', saveProxySettings);
+        document.getElementById('settingProxyUrl').addEventListener('change', saveProxySettings);
+        document.getElementById('settingBackupProxy').addEventListener('change', saveProxySettings);
+        document.getElementById('settingProxyToken').addEventListener('change', saveProxySettings);
+        document.getElementById('btnTestProxy').addEventListener('click', testProxyConnection);
 
         // 二级tab切换（板块资金 / 关注板块管理，状态持久化）
         document.getElementById('subtabBar').addEventListener('click', function(e) {
@@ -1076,6 +1092,166 @@
         panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
     }
 
+    /**
+     * 当日实时刷新代理设置（2026-12-30，对齐 dailystock/#/settings 交互）
+     * 封装开关/主代理/备用多代理/令牌的持久化、CONFIG 同步与连通性测试；
+     * CONFIG.apiProxy 是 EastMoneyAPI._fetchJson 的总开关，仅影响当日实时东财请求，
+     * 历史日期读取 dataPath JSON 不受影响。
+     */
+    const ProxySettings = {
+        /** 读取设置面板开关、主代理、备用代理列表与令牌 */
+        _readUI() {
+            const cb = document.getElementById('realtimeUseProxy');
+            const primary = document.getElementById('settingProxyUrl');
+            const backup = document.getElementById('settingBackupProxy');
+            const token = document.getElementById('settingProxyToken');
+            const backupText = backup ? backup.value.trim() : '';
+            return {
+                useProxy: cb ? cb.checked : true,
+                primaryUrl: primary ? primary.value.trim() : DEFAULT_API_PROXY,
+                backupUrls: backupText ? backupText.split('\n').map(u => u.trim()).filter(Boolean) : DEFAULT_API_PROXY_BACKUPS.slice(),
+                token: token ? token.value.trim() : DEFAULT_API_PROXY_TOKEN
+            };
+        },
+
+        /** 回填设置面板开关、主代理、备用代理列表与令牌 */
+        _fillUI(cfg) {
+            const cb = document.getElementById('realtimeUseProxy');
+            const primary = document.getElementById('settingProxyUrl');
+            const backup = document.getElementById('settingBackupProxy');
+            const token = document.getElementById('settingProxyToken');
+            if (cb) cb.checked = cfg.useProxy;
+            if (primary) primary.value = cfg.primaryUrl;
+            if (backup) backup.value = (cfg.backupUrls || []).join('\n');
+            if (token) token.value = cfg.token || '';
+        },
+
+        /**
+         * 应用代理配置到全局 CONFIG 并重置熔断，使新配置立即生效
+         * 勾选走代理：CONFIG.apiProxy 设为主代理（留空回退默认）、apiProxyBackups 为备用列表、token 为令牌；
+         * 取消勾选：CONFIG.apiProxy/apiProxyBackups/apiProxyBackup/apiProxyToken 清空，EastMoneyAPI 走 CORS 直连。
+         * @param {Object} cfg - {useProxy, primaryUrl, backupUrls, token}
+         */
+        apply(cfg) {
+            CONFIG.apiProxy = cfg.useProxy ? (cfg.primaryUrl || DEFAULT_API_PROXY) : null;
+            CONFIG.apiProxyBackups = cfg.useProxy ? (cfg.backupUrls || []).slice() : [];
+            CONFIG.apiProxyBackup = cfg.useProxy && CONFIG.apiProxyBackups.length ? CONFIG.apiProxyBackups[0] : null;
+            CONFIG.apiProxyToken = cfg.useProxy ? (cfg.token || '') : '';
+            if (window.EastMoneyAPI && window.EastMoneyAPI.resetCircuit) window.EastMoneyAPI.resetCircuit();
+            this._updateMode();
+            console.log(`当日实时刷新代理：${cfg.useProxy ? '走代理 ' + CONFIG.apiProxy + '（备用' + CONFIG.apiProxyBackups.length + '）' : 'CORS 直连东财'}`);
+        },
+
+        /** 更新设置面板「当前模式」显示 */
+        _updateMode() {
+            const el = document.getElementById('currentProxyMode');
+            if (!el) return;
+            el.textContent = window.EastMoneyAPI && window.EastMoneyAPI.getProxyMode
+                ? window.EastMoneyAPI.getProxyMode()
+                : (CONFIG.apiProxy ? '代理' : '直连');
+        },
+
+        /** 从 localStorage 恢复设置并同步 CONFIG；无历史配置时默认勾选走代理 */
+        load() {
+            const cfg = {
+                useProxy: true,
+                primaryUrl: DEFAULT_API_PROXY,
+                backupUrls: DEFAULT_API_PROXY_BACKUPS.slice(),
+                token: DEFAULT_API_PROXY_TOKEN
+            };
+            try {
+                const raw = localStorage.getItem(PROXY_SETTINGS_KEY);
+                if (raw) {
+                    const saved = JSON.parse(raw);
+                    if (typeof saved.useProxy === 'boolean') cfg.useProxy = saved.useProxy;
+                    if (typeof saved.primaryUrl === 'string') cfg.primaryUrl = saved.primaryUrl;
+                    if (Array.isArray(saved.backupUrls)) cfg.backupUrls = saved.backupUrls;
+                    if (typeof saved.token === 'string') cfg.token = saved.token;
+                    // 兼容旧结构 {useProxy, proxyUrl} 升级：避免丢失用户已保存的主代理地址
+                    if (saved.proxyUrl && !saved.primaryUrl) cfg.primaryUrl = saved.proxyUrl;
+                }
+            } catch (e) { /* localStorage 不可用或数据损坏时回退默认值 */ }
+            this._fillUI(cfg);
+            this.apply(cfg);
+        },
+
+        /** 保存设置面板当前值到 localStorage 并同步 CONFIG */
+        save() {
+            const cfg = this._readUI();
+            try {
+                localStorage.setItem(PROXY_SETTINGS_KEY, JSON.stringify(cfg));
+            } catch (e) { /* 配额满时忽略，本次会话仍按内存值生效 */ }
+            this.apply(cfg);
+        },
+
+        /**
+         * 测试单个代理连通性：端到端请求东财 clist 接口
+         * @param {string} proxy - 代理基地址
+         * @param {string} token - 代理令牌（可选）
+         * @returns {Promise<{ok:boolean, msg:string}>} 测试结果
+         */
+        async _testOne(proxy, token) {
+            const url = window.EastMoneyAPI && window.EastMoneyAPI._proxyUrl
+                ? window.EastMoneyAPI._proxyUrl(PROXY_TEST_TARGET, proxy)
+                : `${proxy}/proxy?target=${encodeURIComponent(PROXY_TEST_TARGET)}`;
+            const headers = { 'X-Override-User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
+            if (token) headers['X-Proxy-Token'] = token;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            try {
+                const resp = await fetch(url, { signal: controller.signal, headers });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const data = await resp.json();
+                const count = data && data.data && data.data.diff
+                    ? (Array.isArray(data.data.diff) ? data.data.diff.length : Object.keys(data.data.diff).length)
+                    : 0;
+                if (data && data.rc === 0 && count > 0) return { ok: true, msg: `可用(${count}条)` };
+                return { ok: false, msg: `返回异常(rc=${data && data.rc})` };
+            } catch (err) {
+                return { ok: false, msg: err.name === 'AbortError' ? '超时' : err.message };
+            } finally {
+                clearTimeout(timer);
+            }
+        },
+
+        /**
+         * 测试全部代理连通性：逐个测试主代理 → 备用代理，在设置面板显示每条结果
+         * 测试前先应用当前输入，确保测试的是用户正在编辑的配置。
+         */
+        async test() {
+            const cfg = this._readUI();
+            const textEl = document.getElementById('proxyTestText');
+            const setText = (msg, color) => {
+                if (!textEl) return;
+                textEl.textContent = msg;
+                textEl.style.color = color || '#8b949e';
+            };
+            this.apply(cfg);
+            if (!cfg.useProxy) {
+                setText('未勾选走代理（当前为 CORS 直连模式）', '#8b949e');
+                return;
+            }
+            const proxies = [cfg.primaryUrl || DEFAULT_API_PROXY, ...(cfg.backupUrls || [])];
+            setText('测试中...', '#8b949e');
+            const results = [];
+            let allOk = true;
+            for (let i = 0; i < proxies.length; i++) {
+                const label = i === 0 ? '主代理' : `备用${i}`;
+                const r = await this._testOne(proxies[i], cfg.token);
+                if (!r.ok) allOk = false;
+                results.push(`${label}${r.ok ? '✓' : '✗'}${r.msg}`);
+            }
+            setText(results.join('；'), allOk ? '#3fb950' : '#f85149');
+        }
+    };
+
+    /** 恢复代理设置（init 调用） */
+    function loadProxySettings() { ProxySettings.load(); }
+    /** 保存代理设置（开关/地址 change 事件调用） */
+    function saveProxySettings() { ProxySettings.save(); }
+    /** 测试代理连通性（测试按钮 click 事件调用） */
+    function testProxyConnection() { return ProxySettings.test(); }
+
     /** 当前视图的数据身份（图表类型+指标+日期+板块类型），用于判断内存数据是否可复用 */
     function getCurrentDataKey() {
         const val = function (id) { const el = document.getElementById(id); return el ? el.value : ''; };
@@ -1170,20 +1346,17 @@
     }
 
     /**
-     * 手动「刷新数据」入口（2026-12-14 修复：此前直接把 MouseEvent 当 preserveOldChart 传入，
-     * 且缓存/熔断未失效，点击后仍拿旧缓存或立刻熔断，表现为"刷新没用"）
-     * 主动刷新才清新鲜缓存与 404 负缓存、重置 API 熔断重试一次；失败时仍保留旧图。
+     * 手动「刷新数据」入口（2026-12-30 stale-while-revalidate 改造）：
+     * 旧版先删除当日 localStorage 缓存再拉新——502 时缓存被删、代理逐个超时，
+     * 页面长时间空白且已缓存的较新数据（如 13:57）丢失回退到旧 JSON（如 11:20）。
+     * 现在不清缓存：保留旧图秒显，仅清 404 负缓存 + 重置 API 熔断后走 SWR 后台拉新，
+     * 仅当拉到确实更新的数据才替换重渲染；502/更旧则原样保留当前图表。
      */
     async function handleManualRefresh() {
-        const date = document.getElementById('intradayDate').value || getTodayStr();
-        // 只清新鲜缓存：过期缓存保留供失败时兜底（见 loadStaleIntradayCache）
-        ['industry', 'concept'].forEach(function (type) {
-            try { localStorage.removeItem(getIntradayCacheKey(type, date)); } catch (e) { /* 无存储权限时忽略 */ }
-        });
         Object.keys(intradayMissingDates).forEach(function (k) { delete intradayMissingDates[k]; });
-        // 2026-12-24：重置全局+域名级熔断（resetCircuit），避免被域名冷却挡住当日实时数据
+        // 重置全局+域名级熔断（resetCircuit），让本次强制拉新不被域名冷却挡住
         if (window.EastMoneyAPI) EastMoneyAPI.resetCircuit();
-        console.log('手动刷新：已失效当日缓存与API熔断，强制重试一次');
+        console.log('手动刷新：保留当前缓存秒显，清404负缓存并重置熔断，后台强制拉新');
         return loadData(true);
     }
 
@@ -1796,49 +1969,143 @@
      * 今天：优先东方财富API（实时分钟级），fallback本地JSON
      * 历史日期：仅本地JSON（由GitHub Actions收盘后采集保存）
      */
+    /**
+     * 判断新分时数据是否比旧数据更新（stale-while-revalidate 替换依据，2026-12-30）
+     * 依次比较采样点数、最后时间点、update_time；仅当确实更新才替换缓存并重渲染，
+     * 避免 502 场景下用更旧的线上 JSON 覆盖本地更新的缓存（用户反馈"13:57 回到 11:20"根因）
+     * @param {Object|null} newData - 新拉取的数据
+     * @param {Object|null} oldData - 当前展示/缓存的数据
+     * @returns {boolean} 新数据是否更新
+     */
+    function isIntradayDataNewer(newData, oldData) {
+        if (!newData || !Array.isArray(newData.times) || !newData.times.length) return false;
+        if (!oldData) return true;
+        const nTimes = newData.times || [];
+        const oTimes = Array.isArray(oldData.times) ? oldData.times : [];
+        if (nTimes.length !== oTimes.length) return nTimes.length > oTimes.length;
+        const nLast = String(nTimes[nTimes.length - 1] || '');
+        const oLast = String(oTimes[oTimes.length - 1] || '');
+        if (nLast !== oLast) return nLast > oLast;
+        return String(newData.update_time || '') > String(oldData.update_time || '');
+    }
+
+    /**
+     * 拉取最新分时数据（线上 JSON → 东方财富API），失败返回 null（不抛错）
+     * 历史日期仅读线上 JSON；今日先读线上 JSON，再回退 API
+     * @param {string} sectorType - industry / concept
+     * @param {string} selectedDate - 目标日期
+     * @param {boolean} todayFlag - 是否今日
+     * @returns {Promise<Object|null>} 最新数据，全链路失败返回 null
+     */
+    async function fetchFreshIntradayData(sectorType, selectedDate, todayFlag) {
+        // 线上 JSON（404 负缓存期内跳过）
+        if (!isIntradayFileMissing(sectorType, selectedDate)) {
+            try {
+                const filename = `intraday_${sectorType}_${selectedDate}.json`;
+                const data = await fetchJSON(CONFIG.dataPath + filename);
+                console.log(`分时拉新(${sectorType}): dataPath JSON (${selectedDate})`);
+                return data;
+            } catch (err) {
+                markIntradayFileMissing(sectorType, selectedDate);
+                if (!todayFlag) return null;
+                console.log(`分时拉新(${sectorType}): dataPath 无今日文件，回退东方财富API`);
+            }
+        } else if (todayFlag) {
+            console.log(`分时拉新(${sectorType}): 今日JSON处于404负缓存期，尝试东方财富API`);
+        } else {
+            return null;
+        }
+
+        // 今日 API 回退（502 时返回 null，由上层保留缓存）
+        if (todayFlag) {
+            try {
+                const topN = getTopNValue() === -1 ? 500 : (getTopNValue() || 30);
+                const selectedNames = getFilterParam();
+                const data = await EastMoneyAPI.buildIntradayData(sectorType, topN, selectedNames);
+                if (data) {
+                    console.log(`分时拉新(${sectorType}): 东方财富API`);
+                    return data;
+                }
+            } catch (err) {
+                console.warn(`分时拉新(${sectorType}): 东方财富API失败:`, err);
+            }
+        }
+        return null;
+    }
+
+    /** 渲染合并后的分时图（缓存秒显与拉新替换共用，2026-12-30 stale-while-revalidate） */
+    function renderIntradayMergedData(chartDom, data) {
+        // 保留完整数据，供配置面板返回时按新选择免请求重渲染
+        lastLoadedData = data;
+        lastLoadedKey = getCurrentDataKey();
+        const filteredData = filterDataBySectors(data);
+        adjustChartHeight(chartDom, filteredData, 'intraday');
+        currentChart = ChartRender.renderIntradayChart(chartDom, filteredData, getIntradayTrendOptions());
+        const timeStr = data.update_time || '';
+        const pointCount = data.times ? data.times.length : 0;
+        document.getElementById('updateTime').textContent =
+            `分时图 | ${data.date || ''} | ${pointCount}个采样点 | ${timeStr}`;
+        updateIntradaySummary(data);
+    }
+
     async function loadIntradayData(chartDom, sectorType) {
+        const selectedDate = document.getElementById('intradayDate').value || getTodayStr();
+        const todayFlag = isToday(selectedDate);
+
         // "全部"模式：分别获取行业和概念数据后合并
         if (sectorType === 'all') {
-            const [industryData, conceptData] = await Promise.all([
-                loadIntradayDataSingle(chartDom, 'industry'),
-                loadIntradayDataSingle(chartDom, 'concept')
-            ]);
-            const data = mergeIndustryConceptData(industryData, conceptData);
-            if (!data) {
-                // 2026-12-14 修复：已有图表时保留旧图，不清成"暂无分时数据"——
-                // 自动刷新（preserveOldChart=true）时 currentChart 未销毁，可继续展示；
-                // 手动刷新时图表已先销毁（loadData 原行为），且过期缓存兜底通常已救回，
-                // 走到这里的都是"从未有过数据"的首载场景
-                if (currentChart) {
-                    console.warn('行业+概念分时数据均不可用，保留上次图表');
-                    const timeEl = document.getElementById('updateTime');
-                    if (timeEl) {
-                        timeEl.textContent = '数据刷新失败，保留上次数据（' + new Date().toLocaleTimeString() + '）';
-                    }
-                    return;
+            // stale-while-revalidate（2026-12-30）：当日缓存无论是否过期，先秒显，不等网络
+            let cachedIndustry = null, cachedConcept = null, cachedMerged = null;
+            if (todayFlag) {
+                cachedIndustry = loadStaleIntradayCache('industry', selectedDate);
+                cachedConcept = loadStaleIntradayCache('concept', selectedDate);
+                cachedMerged = mergeIndustryConceptData(cachedIndustry, cachedConcept);
+                if (cachedMerged) {
+                    console.log('分时图先显示缓存(全部模式，秒显):', selectedDate);
+                    renderIntradayMergedData(chartDom, cachedMerged);
                 }
-                const selectedDate = document.getElementById('intradayDate').value || new Date().toISOString().slice(0, 10);
-                const today = new Date().toISOString().slice(0, 10);
-                const hint = selectedDate === today
-                    ? '东方财富API和本地数据均不可用'
-                    : `${selectedDate} 无本地分时数据（仅保留近期数据）`;
-                chartDom.innerHTML = '<div style="text-align:center;padding:100px;color:#8b949e;">' +
-                    '<h2>暂无分时数据</h2>' +
-                    `<p>${hint}</p>` +
-                    '<p style="font-size:12px;margin-top:10px;">历史分时数据由每日收盘后自动采集</p></div>';
+            }
+
+            // 后台拉最新：仅当确实更新才替换缓存并重渲染；502/更旧则保留当前缓存不动
+            const [freshIndustry, freshConcept] = await Promise.all([
+                fetchFreshIntradayData('industry', selectedDate, todayFlag),
+                fetchFreshIntradayData('concept', selectedDate, todayFlag)
+            ]);
+            let replaced = false;
+            if (freshIndustry && isIntradayDataNewer(freshIndustry, cachedIndustry)) {
+                saveIntradayCache('industry', selectedDate, freshIndustry);
+                cachedIndustry = freshIndustry;
+                replaced = true;
+            }
+            if (freshConcept && isIntradayDataNewer(freshConcept, cachedConcept)) {
+                saveIntradayCache('concept', selectedDate, freshConcept);
+                cachedConcept = freshConcept;
+                replaced = true;
+            }
+            const data = mergeIndustryConceptData(cachedIndustry, cachedConcept);
+            if (data) {
+                if (replaced || !cachedMerged) {
+                    console.log('分时图渲染最新数据(全部模式):', selectedDate);
+                    renderIntradayMergedData(chartDom, data);
+                }
                 return;
             }
-            // 2026-12-14：保留完整数据，供配置面板返回时按新选择免请求重渲染
-            lastLoadedData = data;
-            lastLoadedKey = getCurrentDataKey();
-            const filteredData = filterDataBySectors(data);
-            adjustChartHeight(chartDom, filteredData, 'intraday');
-            currentChart = ChartRender.renderIntradayChart(chartDom, filteredData, getIntradayTrendOptions());
-            const timeStr = data.update_time || '';
-            const pointCount = data.times ? data.times.length : 0;
-            document.getElementById('updateTime').textContent =
-                `分时图 | ${data.date || ''} | ${pointCount}个采样点 | ${timeStr}`;
-            updateIntradaySummary(data);
+            if (currentChart) {
+                console.warn('行业+概念分时数据均不可用，保留上次图表');
+                const timeEl = document.getElementById('updateTime');
+                if (timeEl) {
+                    timeEl.textContent = '数据刷新失败，保留上次数据（' + new Date().toLocaleTimeString() + '）';
+                }
+                return;
+            }
+            const today = new Date().toISOString().slice(0, 10);
+            const hint = selectedDate === today
+                ? '东方财富API和本地数据均不可用'
+                : `${selectedDate} 无本地分时数据（仅保留近期数据）`;
+            chartDom.innerHTML = '<div style="text-align:center;padding:100px;color:#8b949e;">' +
+                '<h2>暂无分时数据</h2>' +
+                `<p>${hint}</p>` +
+                '<p style="font-size:12px;margin-top:10px;">历史分时数据由每日收盘后自动采集</p></div>';
             return;
         }
         await loadIntradayDataSingle(chartDom, sectorType);
@@ -1962,90 +2229,63 @@
      * 历史数据：仅从 dataPath JSON 获取（历史数据由定时任务采集，无 API fallback）
      * @returns {Promise<Object|null>} 分时数据对象，失败返回null
      */
+    /** 渲染单类型分时图（缓存秒显与拉新替换共用，2026-12-30） */
+    function renderIntradaySingleData(chartDom, data, selectedDate) {
+        lastLoadedData = data;
+        lastLoadedKey = getCurrentDataKey();
+        const filteredData = filterDataBySectors(data);
+        adjustChartHeight(chartDom, filteredData, 'intraday');
+        currentChart = ChartRender.renderIntradayChart(chartDom, filteredData, getIntradayTrendOptions());
+        const timeStr = data.update_time || '';
+        const pointCount = data.times ? data.times.length : 0;
+        const sourceTag = data.source === 'eastmoney' ? ' [东方财富API]' : ' [本地数据]';
+        const staleTag = (data.date && data.date !== selectedDate)
+            ? ` ⚠非今日数据(${selectedDate}未采集，显示${data.date})` : '';
+        document.getElementById('updateTime').textContent =
+            `分时图 | ${data.date || ''} | ${pointCount}个采样点 | ${timeStr}${sourceTag}${staleTag}`;
+        updateIntradaySummary(data);
+    }
+
     async function loadIntradayDataSingle(chartDom, sectorType) {
-        let data = null;
         const selectedDate = document.getElementById('intradayDate').value || getTodayStr();
         const todayFlag = isToday(selectedDate);
 
-        // 今天的数据：优先尝试前端缓存（未过期），命中则直接使用
-        if (todayFlag) {
-            const cached = loadIntradayCache(sectorType, selectedDate);
-            if (cached) {
-                data = cached;
-                console.log(`分时图数据来源(${sectorType}): 前端缓存 (${selectedDate})`);
-            }
-        }
-
-        // 缓存未命中：尝试 dataPath JSON（今日或历史日期）
-        // dataPath 在本地服务时指向 GitHub Pages 在线缓存，避免依赖本地可能不全的数据
-        if (!data) {
-            if (isIntradayFileMissing(sectorType, selectedDate)) {
-                // 2026-12-14：同一天 JSON 已确认 404，5 分钟内不再重复请求
-                if (todayFlag) console.log(`今日分时 JSON 处于404负缓存期(${sectorType})，跳过请求`);
-            } else {
-                try {
-                    const filename = `intraday_${sectorType}_${selectedDate}.json`;
-                    data = await fetchJSON(CONFIG.dataPath + filename);
-                    console.log(`分时图数据来源(${sectorType}): dataPath JSON (${selectedDate}) ${CONFIG.dataPath}`);
-                } catch (err) {
-                    markIntradayFileMissing(sectorType, selectedDate);
-                    if (!todayFlag) {
-                        // 历史日期 dataPath JSON 必存在，失败直接返回
-                        console.warn(`dataPath 分时数据加载失败(${sectorType}, ${selectedDate}):`, err.message);
-                        return null;
-                    }
-                    console.log(`dataPath 无今日分时数据(${sectorType})，回退到东方财富API`);
-                }
-            }
-        }
-
-        // 今日数据API获取（仅当本地JSON不可用时）
-        // 2026-12-14 修复：API 失败不再直接返回 null，先尝试过期缓存兜底——
-        // 代理波动（502）期间刷新会把已有好数据清成"暂无分时数据"（用户反馈核心问题）
-        if (!data && todayFlag) {
+        // 历史日期：仅从 dataPath JSON 获取（历史数据由定时任务采集，无 API fallback）
+        if (!todayFlag) {
+            if (isIntradayFileMissing(sectorType, selectedDate)) return null;
+            let data = null;
             try {
-                const topN = getTopNValue() === -1 ? 500 : (getTopNValue() || 30);
-                const selectedNames = getFilterParam();
-                data = await EastMoneyAPI.buildIntradayData(sectorType, topN, selectedNames);
-                if (data) {
-                    console.log(`分时图数据来源(${sectorType}): 东方财富API`);
-                    // API获取成功后缓存到localStorage，供后续刷新使用
-                    saveIntradayCache(sectorType, selectedDate, data);
-                }
+                data = await fetchJSON(CONFIG.dataPath + `intraday_${sectorType}_${selectedDate}.json`);
             } catch (err) {
-                console.warn(`东方财富API获取${sectorType}分时数据失败:`, err);
+                markIntradayFileMissing(sectorType, selectedDate);
+                console.warn(`dataPath 分时数据加载失败(${sectorType}, ${selectedDate}):`, err.message);
+                return null;
             }
-            if (!data) {
-                data = loadStaleIntradayCache(sectorType, selectedDate);
-            }
-            // 2026-12-14 兜底：API 失败且无缓存时，回退到最近有数据文件的交易日，
-            // 分时图不再整图空白（表格因 realtime fallback 一直"有数据"，视觉矛盾即此）
-            if (!data) {
-                data = await fetchRecentIntradayFile(sectorType, selectedDate);
-            }
-            if (!data) return null;
+            if (data) renderIntradaySingleData(chartDom, data, selectedDate);
+            return data;
         }
 
-        // 单类型模式：直接渲染
-        // data 为空时抛错交由 loadData 统一处理（自动刷新保留旧图/首载显示无数据提示），
-        // 避免对 null 取 sectors 抛 TypeError（2026-12-14）
-        if (getTypeKey() !== 'all') {
+        // stale-while-revalidate（2026-12-30）：今日缓存无论是否过期，先秒显，不等网络
+        let data = loadStaleIntradayCache(sectorType, selectedDate);
+        if (data) {
+            console.log(`分时图先显示缓存(${sectorType}，秒显): ${selectedDate}`);
+            renderIntradaySingleData(chartDom, data, selectedDate);
+        }
+
+        // 后台拉最新：仅当确实更新才替换缓存并重渲染；502/更旧则保留当前缓存
+        const fresh = await fetchFreshIntradayData(sectorType, selectedDate, true);
+        if (fresh && isIntradayDataNewer(fresh, data)) {
+            saveIntradayCache(sectorType, selectedDate, fresh);
+            data = fresh;
+            console.log(`分时图渲染最新数据(${sectorType}): ${selectedDate}`);
+            renderIntradaySingleData(chartDom, data, selectedDate);
+        }
+
+        // 无缓存且无新数据时，回退最近有数据文件的交易日（避免整图空白）
+        if (!data) {
+            data = await fetchRecentIntradayFile(sectorType, selectedDate);
             if (!data) throw new Error('分时数据不可用（数据源均失败且无缓存兜底）');
-            // 2026-12-14：完整数据留在内存，配置面板返回时免请求重渲染
-            lastLoadedData = data;
-            lastLoadedKey = getCurrentDataKey();
-            const filteredData = filterDataBySectors(data);
-            adjustChartHeight(chartDom, filteredData, 'intraday');
-            currentChart = ChartRender.renderIntradayChart(chartDom, filteredData, getIntradayTrendOptions());
-            const timeStr = data.update_time || '';
-            const pointCount = data.times ? data.times.length : 0;
-            const sourceTag = data.source === 'eastmoney' ? ' [东方财富API]' : ' [本地数据]';
-            // 回退数据醒目标注（2026-12-14）：data.date 与所选日期不同说明是最近交易日兜底数据
-            const staleTag = (data.date && data.date !== selectedDate)
-                ? ` ⚠非今日数据(${selectedDate}未采集，显示${data.date})` : '';
-            document.getElementById('updateTime').textContent =
-                `分时图 | ${data.date || ''} | ${pointCount}个采样点 | ${timeStr}${sourceTag}${staleTag}`;
-            updateIntradaySummary(data);
+            renderIntradaySingleData(chartDom, data, selectedDate);
         }
         return data;
     }

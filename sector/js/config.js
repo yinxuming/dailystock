@@ -13,14 +13,20 @@ const CONFIG = {
         return 'https://yinxuming.github.io/sector_analysis/data/';
     })(),
 
-    // 东方财富API代理配置
-    // 直连 push2.eastmoney.com 在部分网络环境下会被拦截，通过代理中转解决
+    // 东方财富API代理配置（2026-12-30 对齐 dailystock 多代理配置）
     // 代理格式: 代理地址/proxy?target=encodeURIComponent(原始URL)
-    // 设为 null 则直连东方财富API
+    // apiProxy 设为 null 则直连东方财富API（push2delay 有 CORS 头，可直接 fetch）
+    // 主代理 + 备用多代理按顺序尝试，全部失败再直连兜底
     apiProxy: 'https://vercel-proxy-p.vercel.app',
 
-    // 备用代理（主代理失败时自动切换）
+    // 备用代理列表（主代理失败时按序切换，支持多个）
+    apiProxyBackups: ['https://cdgfbtemospbwxlyyxib.supabase.co/functions/v1/fund-proxy'],
+
+    // 兼容旧单值备用代理字段（新代码优先读 apiProxyBackups）
     apiProxyBackup: 'https://cdgfbtemospbwxlyyxib.supabase.co/functions/v1/fund-proxy',
+
+    // 代理令牌（可选，非空时以 X-Proxy-Token 头发送）
+    apiProxyToken: '',
 
     // 数据刷新阈值（毫秒）：页面从不可见到可见时，超过此间隔自动刷新
     refreshThreshold: 5 * 60 * 1000,  // 5分钟

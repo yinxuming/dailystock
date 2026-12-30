@@ -116,6 +116,25 @@
                     <button class="btn-config" id="btnConfig">打开板块配置</button>
                     <span class="settings-hint">配置需要显示/关注的板块列表</span>
                 </div>
+                <div class="settings-item" style="min-width:280px;">
+                    <label for="realtimeUseProxy">当日实时刷新走代理：</label>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <input type="checkbox" id="realtimeUseProxy" checked />
+                        <span class="settings-hint">勾选走代理，取消则 CORS 直连东方财富API</span>
+                    </div>
+                    <label for="settingProxyUrl">主代理地址：</label>
+                    <input type="text" id="settingProxyUrl" placeholder="https://your-proxy.example.com" value="https://vercel-proxy-p.vercel.app" />
+                    <label for="settingBackupProxy">备用代理（每行一个）：</label>
+                    <textarea id="settingBackupProxy" rows="2" placeholder="https://backup-proxy.example.com"></textarea>
+                    <label for="settingProxyToken">代理令牌（可选）：</label>
+                    <input type="text" id="settingProxyToken" placeholder="留空则不发送" />
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <span class="settings-hint">当前模式：<span id="currentProxyMode">--</span></span>
+                        <button class="btn-config" id="btnTestProxy" style="width:auto;">测试代理</button>
+                    </div>
+                    <span class="settings-hint" id="proxyTestText"></span>
+                    <span class="settings-hint">代理格式：代理基地址（不含 /proxy?target=），主代理留空则恢复默认</span>
+                </div>
             </div>
         </div>
 
@@ -182,10 +201,10 @@
         </div><!-- /subtabWatch -->
     </div>
 
-    <script src="js/config.js?v=20261214a"></script>
+    <script src="js/config.js?v=20261230b"></script>
     <script src="js/trading_calendar.js?v=20260718a"></script>
-    <script src="js/eastmoney_api.js?v=20261224b"></script>
+    <script src="js/eastmoney_api.js?v=20261230c"></script>
     <script src="js/charts.js?v=20260817b"></script>
-    <script src="js/app.js?v=20261224b"></script>
+    <script src="js/app.js?v=20261230b"></script>
 </body>
 </html>
